@@ -65,13 +65,45 @@ export async function prepareUpload(file: Blob) {
   }
 }
 
-/** Draw img into slot like CSS object-fit: cover (centered crop). */
-export function drawCover(ctx: CanvasRenderingContext2D, img: Drawable, slot: Slot) {
-  const { w, h } = sizeOf(img)
-  const scale = Math.max(slot.w / w, slot.h / h)
+/**
+ * How a photo sits in its slot: x/y = where the visible window is inside the spare image
+ * (0 = left/top edge, 0.5 = centred, 1 = right/bottom edge, like CSS object-position) and
+ * zoom ≥ 1 on top of "cover". Relative, so a crop set on a thumbnail gives the same result
+ * on the full-size photo.
+ */
+export interface Crop {
+  x: number
+  y: number
+  zoom: number
+}
+export const CENTER_CROP: Crop = { x: 0.5, y: 0.5, zoom: 1 }
+export const MAX_ZOOM = 3
+
+/** Source rectangle of an img (w×h) shown in a slot with object-fit: cover + crop. */
+function coverRect(w: number, h: number, slot: Slot, crop: Crop) {
+  const scale = Math.max(slot.w / w, slot.h / h) * crop.zoom
   const sw = slot.w / scale
   const sh = slot.h / scale
-  ctx.drawImage(img, (w - sw) / 2, (h - sh) / 2, sw, sh, slot.x, slot.y, slot.w, slot.h)
+  return { sx: (w - sw) * crop.x, sy: (h - sh) * crop.y, sw, sh }
+}
+
+/** Draw img into slot like CSS object-fit: cover, centred unless a crop says otherwise. */
+export function drawCover(ctx: CanvasRenderingContext2D, img: Drawable, slot: Slot, crop = CENTER_CROP) {
+  const { w, h } = sizeOf(img)
+  const { sx, sy, sw, sh } = coverRect(w, h, slot, crop)
+  ctx.drawImage(img, sx, sy, sw, sh, slot.x, slot.y, slot.w, slot.h)
+}
+
+/**
+ * Move the photo by a drag of (dx, dy), given as fractions of the slot's on-screen size.
+ * Dragging right shows more of the left side, so the window moves the other way.
+ */
+export function panCrop(img: Drawable, slot: Slot, crop: Crop, dx: number, dy: number): Crop {
+  const { w, h } = sizeOf(img)
+  const { sw, sh } = coverRect(w, h, slot, crop)
+  const move = (pos: number, d: number, view: number, total: number) =>
+    total - view < 0.5 ? pos : Math.min(1, Math.max(0, pos - (d * view) / (total - view)))
+  return { ...crop, x: move(crop.x, dx, sw, w), y: move(crop.y, dy, sh, h) }
 }
 
 /**
@@ -83,6 +115,7 @@ export function composeFrame(
   overlay: Drawable,
   photos: (Drawable | null)[],
   scale = 1,
+  crops: (Crop | undefined)[] = [],
 ): HTMLCanvasElement {
   const W = Math.round(template.width * scale)
   const H = Math.round(template.height * scale)
@@ -92,7 +125,7 @@ export function composeFrame(
   template.slots.forEach((s, i) => {
     const slot = { x: s.x * scale, y: s.y * scale, w: s.w * scale, h: s.h * scale }
     const photo = photos[i]
-    if (photo) drawCover(ctx, photo, slot)
+    if (photo) drawCover(ctx, photo, slot, crops[i])
     else {
       ctx.fillStyle = '#e5e5e5'
       ctx.fillRect(slot.x, slot.y, slot.w, slot.h)

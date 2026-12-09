@@ -1,8 +1,8 @@
 // The server side of the app, host-agnostic (Web Request → Response).
 // Used by the Vercel function (api/index.ts) and by `pnpm dev` (Vite middleware in vite.config.ts).
-//  - keeps the private Supabase Storage bucket private (photos are only served
-//    while a session is not expired)
-//  - holds the Supabase service-role key (DB + storage)
+//  - keeps the files private (photos are only served while a session is not expired);
+//    they live in Cloudflare R2 or Supabase Storage, see server/storage.ts
+//  - holds the Supabase service-role key (DB) and the storage keys
 //  - runs the daily cleanup of expired sessions (Vercel Cron → /api/cron/purge)
 //
 // Public:  GET  /api/health
@@ -39,9 +39,10 @@ import {
   type Slot,
   type TemplateKind,
 } from '../src/lib/shared.js'
+import { createStorage, storageConfigError, type Storage, type StorageEnv } from './storage.js'
 
 /** Server env (process.env on Vercel, .env via Vite's loadEnv in dev). */
-export interface ServerEnv {
+export interface ServerEnv extends StorageEnv {
   SUPABASE_URL?: string
   SUPABASE_SERVICE_ROLE_KEY?: string
   /** Optional comma-separated staff allowlist */
@@ -68,7 +69,8 @@ function configError(env: ServerEnv): string | null {
     const v = env[k]
     return !v || v.includes('YOUR-PROJECT') || v.startsWith('your-')
   })
-  return missing.length ? `Missing env: ${missing.join(', ')} (see .env.example)` : null
+  if (missing.length) return `Missing env: ${missing.join(', ')} (see .env.example)`
+  return storageConfigError(env)
 }
 
 function db(env: ServerEnv): SupabaseClient {
@@ -92,61 +94,20 @@ async function requireAdmin(req: Request, env: ServerEnv, sb: SupabaseClient) {
   return data.user
 }
 
-// ── Storage helpers (Supabase Storage, private bucket) ─────────────────────
+// ── Storage (server/storage.ts: Cloudflare R2 or Supabase Storage) ─────────
 
-const bucket = (sb: SupabaseClient) => sb.storage.from(STORAGE_BUCKET)
-
-async function putObject(sb: SupabaseClient, key: string, file: Blob, contentType: string, upsert = false) {
-  const { error } = await bucket(sb).upload(key, file, { contentType, upsert })
-  if (error) throw error
+async function serveObject(store: Storage, key: string, downloadName?: string, range?: string | null) {
+  const res = await store.get(key, range)
+  if (!res) throw new HttpError(404, 'File not found')
+  res.headers.set('cache-control', 'private, max-age=3600')
+  res.headers.set('accept-ranges', 'bytes') // iOS won't play a <video> without byte ranges
+  if (downloadName) res.headers.set('content-disposition', `attachment; filename="${downloadName}"`)
+  return res
 }
 
-async function removeObjects(sb: SupabaseClient, keys: string[]) {
-  for (let i = 0; i < keys.length; i += 100) {
-    const { error } = await bucket(sb).remove(keys.slice(i, i + 100))
-    if (error) throw error
-  }
-}
-
-async function serveObject(sb: SupabaseClient, key: string, downloadName?: string, range?: string | null) {
-  const { data, error } = await bucket(sb).download(key)
-  if (error || !data) throw new HttpError(404, 'File not found')
-  const headers = new Headers({
-    'content-type': data.type || 'application/octet-stream',
-    'cache-control': 'private, max-age=3600',
-    'accept-ranges': 'bytes',
-  })
-  if (downloadName) headers.set('content-disposition', `attachment; filename="${downloadName}"`)
-  // Byte ranges: Safari/iOS won't play a <video> unless the server answers them with 206.
-  const m = range?.match(/^bytes=(\d*)-(\d*)$/)
-  if (m && (m[1] || m[2])) {
-    const size = data.size
-    let start = m[1] ? Number(m[1]) : size - Number(m[2])
-    let end = m[1] && m[2] ? Number(m[2]) : size - 1
-    start = Math.max(0, start)
-    end = Math.min(end, size - 1)
-    if (start > end) {
-      headers.set('content-range', `bytes */${size}`)
-      return new Response(null, { status: 416, headers })
-    }
-    headers.set('content-range', `bytes ${start}-${end}/${size}`)
-    return new Response(data.slice(start, end + 1), { status: 206, headers })
-  }
-  return new Response(data, { headers })
-}
-
-/** Delete every file of a session (both raw/ and framed/ folders). */
-async function deleteSessionFiles(sb: SupabaseClient, sessionId: string) {
-  for (const kind of ['raw', 'framed', 'frame'] as const) {
-    const folder = storageKeys.sessionFolder(sessionId, kind)
-    for (;;) {
-      const { data, error } = await bucket(sb).list(folder, { limit: 1000 })
-      if (error) throw error
-      if (!data.length) break
-      await removeObjects(sb, data.map((f) => `${folder}/${f.name}`))
-      if (data.length < 1000) break
-    }
-  }
+/** Delete every file of a session (all kinds, plus take videos). */
+async function deleteSessionFiles(store: Storage, sessionId: string) {
+  await store.remove(await store.list(`sessions/${sessionId}/`))
 }
 
 function fileField(form: FormData, name: string, types: string[]): File {
@@ -218,17 +179,17 @@ async function loadPhoto(sb: SupabaseClient, id: string) {
   return { ...data, session }
 }
 
-async function servePhoto(sb: SupabaseClient, id: string, variant: string, url: URL, publicAccess: boolean) {
+async function servePhoto(sb: SupabaseClient, store: Storage, id: string, variant: string, url: URL, publicAccess: boolean) {
   const photo = await loadPhoto(sb, id)
   if (publicAccess && isExpired(photo.session)) throw new HttpError(410, 'This session has expired')
   const key = variant === 'thumb' ? photo.thumb_key : photo.storage_key
   const download = url.searchParams.has('download')
     ? `${safeFilename(photo.session.name)}-${photo.kind}-${photo.id.slice(0, 8)}.jpg`
     : undefined
-  return serveObject(sb, key, download)
+  return serveObject(store, key, download)
 }
 
-async function uploadPhoto(req: Request, sb: SupabaseClient, sessionId: string) {
+async function uploadPhoto(req: Request, sb: SupabaseClient, store: Storage, sessionId: string) {
   const { data: s, error } = await sb.from('sessions').select('id, purged_at').eq('id', sessionId).maybeSingle()
   if (error) throw error
   if (!s) throw new HttpError(404, 'Session not found')
@@ -264,11 +225,11 @@ async function uploadPhoto(req: Request, sb: SupabaseClient, sessionId: string) 
   const thumb_key = storageKeys.thumb(sessionId, kind, id)
   try {
     await Promise.all([
-      putObject(sb, storage_key, full, 'image/jpeg'),
-      putObject(sb, thumb_key, thumb, 'image/jpeg'),
+      store.put(storage_key, full, 'image/jpeg'),
+      store.put(thumb_key, thumb, 'image/jpeg'),
     ])
   } catch (e) {
-    await removeObjects(sb, [storage_key, thumb_key]).catch(() => {})
+    await store.remove([storage_key, thumb_key]).catch(() => {})
     throw e
   }
 
@@ -289,7 +250,7 @@ async function uploadPhoto(req: Request, sb: SupabaseClient, sessionId: string) 
     .select()
     .single()
   if (insErr) {
-    await removeObjects(sb, [storage_key, thumb_key]).catch(() => {})
+    await store.remove([storage_key, thumb_key]).catch(() => {})
     throw insErr
   }
   return json(row, 201)
@@ -309,11 +270,11 @@ async function createTake(req: Request, sb: SupabaseClient, sessionId: string) {
   return json(data, 201)
 }
 
-async function deleteTake(sb: SupabaseClient, id: string) {
+async function deleteTake(sb: SupabaseClient, store: Storage, id: string) {
   const { data: frames, error } = await sb.from('photos').select('storage_key, thumb_key').eq('take_id', id)
   if (error) throw error
   const { data: take } = await sb.from('takes').select('video_key').eq('id', id).maybeSingle()
-  await removeObjects(sb, [
+  await store.remove([
     ...(frames ?? []).flatMap((f) => [f.storage_key, f.thumb_key]),
     ...(take?.video_key ? [take.video_key] : []),
   ])
@@ -346,7 +307,7 @@ function parseCover(raw: unknown): FlipbookCover | null {
 }
 
 /** Change a take's design/cover. The old video no longer matches, so it's removed; the studio PC re-renders it. */
-async function updateTake(req: Request, sb: SupabaseClient, id: string) {
+async function updateTake(req: Request, sb: SupabaseClient, store: Storage, id: string) {
   const take = await loadTake(sb, id)
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
   if (!body) throw new HttpError(400, 'JSON body required')
@@ -363,7 +324,7 @@ async function updateTake(req: Request, sb: SupabaseClient, id: string) {
   if ('cover' in body) patch.cover = parseCover(body.cover)
   if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to update')
   if (take.video_key) {
-    await removeObjects(sb, [take.video_key])
+    await store.remove([take.video_key])
     patch.video_key = null
   }
   const { data, error } = await sb.from('takes').update(patch).eq('id', id).select().single()
@@ -371,37 +332,37 @@ async function updateTake(req: Request, sb: SupabaseClient, id: string) {
   return json(data)
 }
 
-async function uploadTakeVideo(req: Request, sb: SupabaseClient, id: string) {
+async function uploadTakeVideo(req: Request, sb: SupabaseClient, store: Storage, id: string) {
   const take = await loadTake(sb, id)
   if (take.session.purged_at) throw new HttpError(410, 'Session files were already deleted')
   const video = fileField(await req.formData(), 'video', ['video/mp4'])
   const key = storageKeys.takeVideo(take.session_id, id)
-  await putObject(sb, key, video, 'video/mp4', true)
+  await store.put(key, video, 'video/mp4')
   const { data, error } = await sb.from('takes').update({ video_key: key }).eq('id', id).select().single()
   if (error) throw error
   return json(data)
 }
 
-async function serveTakeVideo(req: Request, sb: SupabaseClient, id: string, url: URL, publicAccess: boolean) {
+async function serveTakeVideo(req: Request, sb: SupabaseClient, store: Storage, id: string, url: URL, publicAccess: boolean) {
   const take = await loadTake(sb, id)
   if (publicAccess && isExpired(take.session)) throw new HttpError(410, 'This session has expired')
   if (!take.video_key) throw new HttpError(404, 'Video not rendered yet')
   const download = url.searchParams.has('download') ? `${safeFilename(take.session.name)}-flipbook.mp4` : undefined
-  return serveObject(sb, take.video_key, download, req.headers.get('range'))
+  return serveObject(store, take.video_key, download, req.headers.get('range'))
 }
 
-async function deletePhoto(sb: SupabaseClient, id: string) {
+async function deletePhoto(sb: SupabaseClient, store: Storage, id: string) {
   const { data, error } = await sb.from('photos').select('storage_key, thumb_key').eq('id', id).maybeSingle()
   if (error) throw error
   if (!data) throw new HttpError(404, 'Photo not found')
-  await removeObjects(sb, [data.storage_key, data.thumb_key])
+  await store.remove([data.storage_key, data.thumb_key])
   const { error: delErr } = await sb.from('photos').delete().eq('id', id)
   if (delErr) throw delErr
   return json({ ok: true })
 }
 
-async function deleteSession(sb: SupabaseClient, id: string) {
-  await deleteSessionFiles(sb, id)
+async function deleteSession(sb: SupabaseClient, store: Storage, id: string) {
+  await deleteSessionFiles(store, id)
   const { error } = await sb.from('sessions').delete().eq('id', id) // photos cascade
   if (error) throw error
   return json({ ok: true })
@@ -428,7 +389,7 @@ function parseSlots(raw: unknown, width: number, height: number): Slot[] {
   })
 }
 
-async function createTemplate(req: Request, sb: SupabaseClient) {
+async function createTemplate(req: Request, sb: SupabaseClient, store: Storage) {
   const form = await req.formData()
   const overlay = fileField(form, 'overlay', ['image/png'])
   const name = String(form.get('name') ?? '').trim()
@@ -443,39 +404,40 @@ async function createTemplate(req: Request, sb: SupabaseClient) {
 
   const id = crypto.randomUUID()
   const overlay_key = storageKeys.template(id)
-  await putObject(sb, overlay_key, overlay, 'image/png')
+  await store.put(overlay_key, overlay, 'image/png')
   const { data, error } = await sb
     .from('templates')
     .insert({ id, kind, name, width, height, overlay_key, slots })
     .select()
     .single()
   if (error) {
-    await removeObjects(sb, [overlay_key]).catch(() => {})
+    await store.remove([overlay_key]).catch(() => {})
     throw error
   }
   return json(data, 201)
 }
 
-async function deleteTemplate(sb: SupabaseClient, id: string) {
+async function deleteTemplate(sb: SupabaseClient, store: Storage, id: string) {
   const { data, error } = await sb.from('templates').select('overlay_key').eq('id', id).maybeSingle()
   if (error) throw error
   if (!data) throw new HttpError(404, 'Template not found')
-  await removeObjects(sb, [data.overlay_key])
+  await store.remove([data.overlay_key])
   const { error: delErr } = await sb.from('templates').delete().eq('id', id)
   if (delErr) throw delErr
   return json({ ok: true })
 }
 
-async function serveOverlay(sb: SupabaseClient, id: string) {
+async function serveOverlay(sb: SupabaseClient, store: Storage, id: string) {
   const { data, error } = await sb.from('templates').select('overlay_key').eq('id', id).maybeSingle()
   if (error) throw error
   if (!data) throw new HttpError(404, 'Template not found')
-  return serveObject(sb, data.overlay_key)
+  return serveObject(store, data.overlay_key)
 }
 
 /** Delete stored files of sessions that expired more than PURGE_GRACE_DAYS ago. */
 export async function purgeExpired(env: ServerEnv) {
   const sb = db(env)
+  const store = createStorage(env, sb, STORAGE_BUCKET)
   const graceDays = Number(env.PURGE_GRACE_DAYS) || 3
   const cutoff = new Date(Date.now() - graceDays * 86_400_000).toISOString()
   const { data: sessions, error } = await sb
@@ -487,7 +449,7 @@ export async function purgeExpired(env: ServerEnv) {
   if (error) throw error
 
   for (const s of sessions ?? []) {
-    await deleteSessionFiles(sb, s.id)
+    await deleteSessionFiles(store, s.id)
     await sb.from('photos').delete().eq('session_id', s.id)
     await sb.from('takes').delete().eq('session_id', s.id)
     await sb.from('sessions').update({ purged_at: new Date().toISOString() }).eq('id', s.id)
@@ -503,24 +465,25 @@ const routes: [method: string, pattern: RegExp, admin: boolean, handler: (ctx: {
   req: Request
   env: ServerEnv
   sb: SupabaseClient
+  store: Storage
   url: URL
   p: string[]
 }) => Promise<Response>][] = [
   ['GET', /^\/api\/public\/sessions\/([\w-]{4,64})$/, false, ({ sb, p }) => getPublicSession(sb, p[0])],
-  ['GET', new RegExp(`^/api/public/photos/${UUID}/(full|thumb)$`), false, ({ sb, p, url }) => servePhoto(sb, p[0], p[1], url, true)],
-  ['GET', new RegExp(`^/api/templates/${UUID}/overlay$`), false, ({ sb, p }) => serveOverlay(sb, p[0])],
-  ['GET', new RegExp(`^/api/admin/photos/${UUID}/(full|thumb)$`), true, ({ sb, p, url }) => servePhoto(sb, p[0], p[1], url, false)],
-  ['POST', new RegExp(`^/api/admin/sessions/${UUID}/photos$`), true, ({ req, sb, p }) => uploadPhoto(req, sb, p[0])],
+  ['GET', new RegExp(`^/api/public/photos/${UUID}/(full|thumb)$`), false, ({ sb, p, url, store }) => servePhoto(sb, store, p[0], p[1], url, true)],
+  ['GET', new RegExp(`^/api/templates/${UUID}/overlay$`), false, ({ sb, p, store }) => serveOverlay(sb, store, p[0])],
+  ['GET', new RegExp(`^/api/admin/photos/${UUID}/(full|thumb)$`), true, ({ sb, p, url, store }) => servePhoto(sb, store, p[0], p[1], url, false)],
+  ['POST', new RegExp(`^/api/admin/sessions/${UUID}/photos$`), true, ({ req, sb, p, store }) => uploadPhoto(req, sb, store, p[0])],
   ['POST', new RegExp(`^/api/admin/sessions/${UUID}/takes$`), true, ({ req, sb, p }) => createTake(req, sb, p[0])],
-  ['DELETE', new RegExp(`^/api/admin/takes/${UUID}$`), true, ({ sb, p }) => deleteTake(sb, p[0])],
-  ['PATCH', new RegExp(`^/api/admin/takes/${UUID}$`), true, ({ req, sb, p }) => updateTake(req, sb, p[0])],
-  ['POST', new RegExp(`^/api/admin/takes/${UUID}/video$`), true, ({ req, sb, p }) => uploadTakeVideo(req, sb, p[0])],
-  ['GET', new RegExp(`^/api/admin/takes/${UUID}/video$`), true, ({ req, sb, p, url }) => serveTakeVideo(req, sb, p[0], url, false)],
-  ['GET', new RegExp(`^/api/public/takes/${UUID}/video$`), false, ({ req, sb, p, url }) => serveTakeVideo(req, sb, p[0], url, true)],
-  ['DELETE', new RegExp(`^/api/admin/photos/${UUID}$`), true, ({ sb, p }) => deletePhoto(sb, p[0])],
-  ['DELETE', new RegExp(`^/api/admin/sessions/${UUID}$`), true, ({ sb, p }) => deleteSession(sb, p[0])],
-  ['POST', /^\/api\/admin\/templates$/, true, ({ req, sb }) => createTemplate(req, sb)],
-  ['DELETE', new RegExp(`^/api/admin/templates/${UUID}$`), true, ({ sb, p }) => deleteTemplate(sb, p[0])],
+  ['DELETE', new RegExp(`^/api/admin/takes/${UUID}$`), true, ({ sb, p, store }) => deleteTake(sb, store, p[0])],
+  ['PATCH', new RegExp(`^/api/admin/takes/${UUID}$`), true, ({ req, sb, p, store }) => updateTake(req, sb, store, p[0])],
+  ['POST', new RegExp(`^/api/admin/takes/${UUID}/video$`), true, ({ req, sb, p, store }) => uploadTakeVideo(req, sb, store, p[0])],
+  ['GET', new RegExp(`^/api/admin/takes/${UUID}/video$`), true, ({ req, sb, p, url, store }) => serveTakeVideo(req, sb, store, p[0], url, false)],
+  ['GET', new RegExp(`^/api/public/takes/${UUID}/video$`), false, ({ req, sb, p, url, store }) => serveTakeVideo(req, sb, store, p[0], url, true)],
+  ['DELETE', new RegExp(`^/api/admin/photos/${UUID}$`), true, ({ sb, p, store }) => deletePhoto(sb, store, p[0])],
+  ['DELETE', new RegExp(`^/api/admin/sessions/${UUID}$`), true, ({ sb, p, store }) => deleteSession(sb, store, p[0])],
+  ['POST', /^\/api\/admin\/templates$/, true, ({ req, sb, store }) => createTemplate(req, sb, store)],
+  ['DELETE', new RegExp(`^/api/admin/templates/${UUID}$`), true, ({ sb, p, store }) => deleteTemplate(sb, store, p[0])],
   ['POST', /^\/api\/admin\/purge$/, true, async ({ env }) => json({ purged: await purgeExpired(env) })],
 ]
 
@@ -532,7 +495,7 @@ export async function handleApi(req: Request, env: ServerEnv, url = new URL(req.
   try {
     if (url.pathname === '/api/health') {
       const err = configError(env)
-      return json({ ok: !err, error: err ?? undefined }, err ? 503 : 200)
+      return json({ ok: !err, storage: env.STORAGE_PROVIDER || 'supabase', error: err ?? undefined }, err ? 503 : 200)
     }
     if (url.pathname === '/api/cron/purge' && req.method === 'GET') {
       if (!env.CRON_SECRET || req.headers.get('authorization') !== `Bearer ${env.CRON_SECRET}`) {
@@ -547,7 +510,7 @@ export async function handleApi(req: Request, env: ServerEnv, url = new URL(req.
       if (err) throw new HttpError(503, err)
       const sb = db(env)
       if (admin) await requireAdmin(req, env, sb)
-      return await handler({ req, env, sb, url, p: m.slice(1) })
+      return await handler({ req, env, sb, store: createStorage(env, sb, STORAGE_BUCKET), url, p: m.slice(1) })
     }
     throw new HttpError(404, 'Not found')
   } catch (e) {

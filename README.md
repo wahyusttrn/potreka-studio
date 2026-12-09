@@ -9,13 +9,15 @@ video or GIF**, and download the photos. Links expire after 10 days.
 Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → server/app.ts)
                 │                                    │
                 └──► Supabase: auth + DB ◄───────────┤
-                                Storage (photos) ◄───┘
+                     Cloudflare R2 (files) ◄─────────┘   (or Supabase Storage: STORAGE_PROVIDER)
 ```
 
 - **React app** (`src/`): admin at `/admin`, customer gallery at `/s/:slug`.
-- **API** (`server/app.ts`, served by `api/index.ts` on Vercel): the only thing that touches the private storage bucket.
+- **API** (`server/app.ts`, served by `api/index.ts` on Vercel): the only thing that touches the private file storage.
   Serves photos only while a session is valid, handles uploads, and a daily Vercel Cron deletes expired sessions' files.
-- **Supabase**: admin login, tables and photo storage (private bucket `photos`), all from `supabase/schema.sql`.
+- **Supabase**: admin login and tables, from `supabase/schema.sql`.
+- **Files** (photos, pages, videos, frame overlays): **Cloudflare R2**, a private bucket (`server/storage.ts`). Supabase
+  Storage (private bucket `photos`) still works as the other option, picked with `STORAGE_PROVIDER`.
 - Image resizing, video frame extraction, compositing, MP4/GIF encoding and PDF layout all happen **in the browser**, so no
   server media processing is needed.
 
@@ -24,7 +26,8 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
 ## Requirements
 
 - Node 22+ and **pnpm** (this repo uses pnpm only; don't use npm/npx)
-- A Supabase project (free tier). A Vercel account to deploy (local dev needs no Vercel CLI).
+- A Supabase project (free tier), a Cloudflare account with R2 (free tier; Cloudflare asks for a card to turn R2 on).
+  A Vercel account to deploy (local dev needs no Vercel CLI).
 
 ## Setup
 
@@ -47,9 +50,13 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
    | `ADMIN_EMAILS` | optional, comma-separated staff allowlist | API |
    | `CRON_SECRET` | any random 16+ letters/digits; only needed on Vercel | API (daily cleanup) |
    | `PURGE_GRACE_DAYS` | optional, days after expiry before files are deleted (default 3) | API |
+   | `STORAGE_PROVIDER` | `r2` or `supabase` (default `supabase`) | API |
+   | `R2_ACCOUNT_ID` | Cloudflare → **R2** → Overview, "Account ID" | API (when `r2`) |
+   | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 → **Manage API tokens** → Create: *Object Read & Write*, this bucket only | API only, never exposed |
+   | `R2_BUCKET` | your bucket name, e.g. `flipbook-photos` (keep public access **off**) | API (when `r2`) |
 
 4. `pnpm dev` → open the printed URL + `/admin`. `/api/*` runs inside the Vite dev server.
-   `GET /api/health` reports whether the API's env is complete.
+   `GET /api/health` reports whether the API's env is complete and which storage it uses (`"storage": "r2"`).
 
 ## Scripts
 
@@ -58,6 +65,7 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
 | `pnpm dev` | Vite dev server, including `/api/*` |
 | `pnpm build` | Typecheck everything, then build the SPA into `dist/` |
 | `pnpm typecheck` | `tsc -b` over app, API and Vite config |
+| `pnpm migrate:r2` | Copy all files in use from Supabase Storage to R2 (skips what's already there; `--check` = report only) |
 | `pnpm lint` | oxlint |
 | `pnpm preview` | Serve the production build locally (static only, no `/api`) |
 
@@ -84,12 +92,14 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
      **Print PDF** (A4: 10 pages per sheet, Letter: 8, **4R: 4**) → print at **100% / Actual size**, cut on the grey lines,
      stack with the cover on top, staple on the left (page numbers sit in the binding margin). 4R (6×4 in photo paper) is
      edge to edge with no margins, so print it **borderless** and cut through the middle both ways.
-   - **Frames**: pick a frame, tap a slot, tap a photo → **Save framed photo**.
+   - **Frames**: pick a frame, tap a slot, tap a photo. Tap a filled slot to **drag the photo** inside it and **Zoom**
+     (slider, or the mouse wheel; **Reset** re-centres) → **Save framed photo**.
    - Everything above also works **on a phone** (e.g. uploading a take straight from an iPhone in Safari).
 3. Show the QR ("Show QR to customer") or copy the link. The customer sees their **flipbook video playing** with
    **Save video** (share sheet → Photos on phones, a download on computers) and **Save GIF** (built on their phone from the
    page thumbnails in a few seconds, 600 px, ~2–5 MB, same design and cover), the framed results and all shots, with
-   "Save all to phone" (share sheet) or a .zip on desktop.
+   "Save all to phone" (share sheet) or a .zip on desktop. In the photo viewer, **Save photo** on a phone opens the share
+   sheet too, so "Save Image" puts it in Photos (computers get a normal download).
 4. Expired links show an "expired" page. **+30 days** extends (e.g. after the customer pays).
    `PURGE_GRACE_DAYS` (default 3) after expiry, the daily cron deletes the files from storage.
 
@@ -121,15 +131,28 @@ anytime within that hour.
 - **Vercel shows NOT_FOUND on every page**: the deployment isn't using `vercel.json` (check it's committed), or
   the Output Directory was overridden to something other than `dist`.
 
+## Moving files from Supabase Storage to R2
+
+1. Cloudflare → **R2** → create a bucket (e.g. `flipbook-photos`, public access off), then **Manage API tokens** →
+   create one with *Object Read & Write* on that bucket. Put the four `R2_*` values in `.env` (keep `STORAGE_PROVIDER=supabase`).
+2. `pnpm migrate:r2`: copies every file the database points at (old leftovers are skipped). Nothing is deleted.
+3. Set `STORAGE_PROVIDER=r2` in `.env`, run `pnpm dev`, open a session and the gallery: photos should load.
+4. Vercel → Settings → Environment Variables: add `STORAGE_PROVIDER=r2` and the four `R2_*` keys → **Redeploy**.
+   Check `https://<your-site>/api/health` says `"storage":"r2"`.
+5. Run `pnpm migrate:r2` once more: it copies anything uploaded between step 2 and the redeploy.
+6. After a few days of everything working, empty the Supabase `photos` bucket (Storage → photos) to free that space.
+
 ## Free-tier limits to keep in mind
 
-Supabase free: **1 GB** file storage, **~5 GB/month** egress (every gallery view/download counts), and the project
-**pauses after ~1 week idle**. At ~20 MB per session (a 72-page take is ~15–25 MB, its video 0.3–3 MB) that's ~40–50 live sessions. Fine for a prototype; if it gets tight,
-move photos to Cloudflare R2 (10 GB free, free egress). Only the storage helpers in `server/app.ts` need to change.
+- **Cloudflare R2** free: **10 GB** files, no egress fees, 1M writes + 10M reads a month. At ~20 MB per session that's
+  ~500 live sessions.
+- Files are still downloaded **through the Vercel function**, so Vercel Hobby's monthly bandwidth is the next limit
+  (much larger than Supabase's 5 GB).
+- **Supabase** free (DB + login): the project **pauses after ~1 week idle**. If you stay on Supabase Storage: **1 GB**
+  files and **~5 GB/month** egress (every gallery view counts), ~40–50 live sessions.
 
 ## Not built yet (on purpose)
 
 - Printing framed photos (frames already render at 300 DPI print size, so it's just a print step after "Save framed photo")
 - Auto-import from the camera folder (File System Access API watching the tether folder)
 - Payment for extensions (manual +30 days button for now)
-- Per-slot pan/zoom in the frame editor (photos are centre-cropped to fill the slot)

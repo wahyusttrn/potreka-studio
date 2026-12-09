@@ -8,10 +8,12 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "migrate:r2": "node --env-file=.env scripts/migrate-to-r2.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
+    "aws4fetch": "^1.0.20",
     "fflate": "^0.8.3",
     "gifenc": "1.0.3",
     "mediabunny": "^1.65.2",

@@ -19,6 +19,12 @@ const canShareFiles = (() => {
   }
 })()
 
+/**
+ * Phones/tablets: single photos go through the share sheet too, whose "Save Image" puts them in
+ * Photos (a download link lands in Files on iPhone). Computers keep a plain download.
+ */
+const shareSingles = canShareFiles && matchMedia('(pointer: coarse)').matches
+
 export function Gallery() {
   const { slug } = useParams() as { slug: string }
   const [data, setData] = useState<PublicSession | null>(null)
@@ -141,7 +147,7 @@ export function Gallery() {
         </section>
       )}
 
-      {open !== null && <Lightbox photos={ordered} index={open} onChange={setOpen} />}
+      {open !== null && <Lightbox photos={ordered} index={open} onChange={setOpen} name={data.name} />}
     </Shell>
   )
 }
@@ -363,12 +369,45 @@ function Lightbox({
   photos,
   index,
   onChange,
+  name,
 }: {
   photos: GalleryPhoto[]
   index: number
   onChange: (i: number | null) => void
+  name: string
 }) {
   const photo = photos[index]
+  // Fetched as soon as the photo shows (the <img> already loaded it, so this is from cache), so
+  // the Save tap can open the share sheet straight away: share() needs the tap, not a fetch first.
+  const [saved, setSaved] = useState<{ id: string; file: File | null }>({ id: '', file: null })
+  const file = saved.id === photo.id ? saved.file : null
+  const failed = saved.id === photo.id && !saved.file
+
+  useEffect(() => {
+    if (!shareSingles) return
+    let alive = true
+    const base = (name || 'flipbook').replace(/[^\w-]+/g, '-').slice(0, 30)
+    fetch(publicApi.photoUrl(photo.id, 'full'))
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error())))
+      .then(
+        (blob) => new File([blob], `${base}-${photo.kind}-${String(index + 1).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }),
+      )
+      .then(
+        (f) => alive && setSaved({ id: photo.id, file: f }),
+        () => alive && setSaved({ id: photo.id, file: null }),
+      )
+    return () => {
+      alive = false
+    }
+  }, [photo.id, photo.kind, index, name])
+
+  async function share(f: File) {
+    try {
+      await navigator.share({ files: [f] })
+    } catch {
+      /* cancelled */
+    }
+  }
   const prev = () => onChange((index - 1 + photos.length) % photos.length)
   const next = () => onChange((index + 1) % photos.length)
 
@@ -412,12 +451,23 @@ function Lightbox({
         )}
       </div>
       <div className="flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <a
-          href={publicApi.photoUrl(photo.id, 'full', true)}
-          className="rounded-full bg-white px-6 py-3 text-sm font-medium text-stone-900"
-        >
-          Download
-        </a>
+        {shareSingles && !failed ? (
+          <button
+            type="button"
+            onClick={() => file && share(file)}
+            disabled={!file}
+            className="rounded-full bg-white px-6 py-3 text-sm font-medium text-stone-900 disabled:opacity-60"
+          >
+            {file ? 'Save photo' : 'Preparing…'}
+          </button>
+        ) : (
+          <a
+            href={publicApi.photoUrl(photo.id, 'full', true)}
+            className="rounded-full bg-white px-6 py-3 text-sm font-medium text-stone-900"
+          >
+            Download
+          </a>
+        )}
       </div>
     </div>
   )

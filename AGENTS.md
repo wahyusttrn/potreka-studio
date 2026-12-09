@@ -25,13 +25,17 @@ Deliberately **out of scope for now** (user decisions, 2026-11-07). Don't build 
 - **Camera-folder auto-import**: later via the File System Access API (`showDirectoryPicker`) polling the tether folder.
 - **Payment gateway** for extensions: manual "+30 days" button instead (Midtrans/Xendit later, QRIS context: Indonesia).
 - **Full customer-side photo editor** (filters, stickers, crop). Rejected as too big for an MVP.
-- **Per-slot pan/zoom**: photos are centre-cropped (`object-fit: cover`) into slots.
 
-Constraint: everything must run on **free tiers**: Supabase free (DB, auth, **storage**) + Vercel Hobby (hosting + API + cron).
+Constraint: everything must run on **free tiers**: Supabase free (DB, auth) + Cloudflare R2 free (files) + Vercel Hobby (hosting + API + cron).
 Hosting decision (2026-11-08): the user deploys on **Vercel**. The API was first a Cloudflare Worker and was ported to a
 Vercel Function; Cloudflare is no longer used anywhere.
 Storage decision (2026-11-08): the user chose **Supabase Storage over Cloudflare R2** to avoid extra setup for the
-prototype, accepting the 1 GB / ~5 GB egress limits. R2 is the planned upgrade path if limits bite (see §11).
+prototype, accepting the 1 GB / ~5 GB egress limits.
+**Moved to Cloudflare R2 (2026-12-09, user decision)** at 280 MB / 27 % of the Supabase quota, for 10 GB and free egress.
+Both backends stay behind `server/storage.ts`, picked by the explicit `STORAGE_PROVIDER` (`r2` | `supabase`): an implicit
+"R2 if keys exist" switch would silently fall back to an empty Supabase store if a key went missing on Vercel. Files still
+go through the API (expiry check, same-origin for canvas); direct presigned R2 URLs are the next step only if Vercel
+bandwidth ever becomes the limit (needs R2 CORS for the in-browser GIF/compose fetches).
 
 Flipbook output decisions (2026-11-10): **customers get an MP4** (best for phones/sharing; GIF is 5–10× bigger and
 banded), rendered **once on the studio PC** and stored with the take (works on any phone, small egress); **the studio gets
@@ -42,6 +46,8 @@ are **non-destructive** (overlay + optional cover drawn on top; stored pages nev
 Flipbook decisions (2026-11-10): default **12 pages per second** (user's client asked for ~11; 12 lands exactly on 24/60 fps
 frames). Staff choose per import between **auto** (upload all) and **pick** (review grid). PNG photos are accepted and
 stored as JPEG like everything else (user: keep that).
+Frame composer (2026-12-09, on request): staff can **drag and zoom each photo inside its slot** (was centre-crop only).
+Gallery (2026-12-09): on phones a **single photo's Save opens the share sheet** (→ Photos), not a download (→ Files on iPhone).
 
 ---
 
@@ -51,7 +57,7 @@ stored as JPEG like everything else (user: keep that).
 | --- | --- | --- |
 | Frontend | Vite 8, React 19 + **React Compiler**, TypeScript 7 (`tsc -b`), Tailwind v4, react-router v8 | SPA |
 | API | **Vercel Function** `api/index.ts` → host-agnostic `server/app.ts` (Web `Request`→`Response`) | In dev, a Vite middleware runs the same handler |
-| Storage | **Supabase Storage**, private bucket `photos` (JPEG, PNG, MP4) | Accessed only by the API with the service-role key |
+| Storage | **Cloudflare R2**, private bucket (JPEG, PNG, MP4), or Supabase Storage bucket `photos` (`STORAGE_PROVIDER`) | Accessed only by the API (`server/storage.ts`; R2 via its S3 API signed with **aws4fetch**) |
 | Media | **mediabunny** (MP4 via WebCodecs `VideoEncoder`), **pdf-lib** (print PDF), **gifenc** (GIF, no types: `src/lib/gifenc.d.ts`) | Lazy-loaded chunks; gifenc also loads in the gallery |
 | DB + auth | **Supabase** (Postgres + email/password auth) | `supabase/schema.sql` |
 | Lint | oxlint | `.oxlintrc.json` |
@@ -71,9 +77,14 @@ Browser (React SPA, static from dist/)
  └─ /s/:slug  ── fetch /api/public/* (no auth) ──► API
 API = handleApi() in server/app.ts
  ├─ prod: vercel.json rewrites /api/:path* → /api?__path=:path* → api/index.ts restores the path → handleApi
- ├─ dev:  server/devApi.ts (Vite middleware) → ssrLoadModule('/server/app.ts') → handleApi, env from .env
+ ├─ dev:  server/storage.ts          Storage interface (put, remove, list(prefix), get(key, range) → Response|null) + r2Storage
+                           and supabaseStorage, createStorage(env), storageConfigError. Imports npm packages only,
+                           so Node can run it directly (the migration script does)
+scripts/migrate-to-r2.ts   `pnpm migrate:r2 [--check]`: copy every file the DB points at from Supabase to R2, skipping
+                           what R2 already has (re-runnable); never deletes
+server/devApi.ts (Vite middleware) → ssrLoadModule('/server/app.ts') → handleApi, env from .env
  ├─ Supabase service-role client (bypasses RLS)
- └─ Supabase Storage (private bucket "photos") via the same service-role client
+ └─ File storage (server/storage.ts): Cloudflare R2 over the S3 API (aws4fetch), or Supabase Storage bucket "photos"
 Vercel Cron (daily ~03:00 UTC, prod only) ──► GET /api/cron/purge (Bearer CRON_SECRET) → purgeExpired()
 ```
 
@@ -147,7 +158,8 @@ src/lib/shared.ts          Types + constants shared by app AND API (Session, Pho
 src/lib/supabase.ts        Browser supabase client + isSupabaseConfigured (placeholder-aware)
 src/lib/publicApi.ts       ApiError + public endpoints (NO supabase import)
 src/lib/api.ts             Authed request() + adminApi (uploads, deletes, photoBlob cache); re-exports publicApi
-src/lib/image.ts           decode, loadImage, resizeToJpeg, prepareUpload, drawCover, composeFrame, detectSlots, toBlob
+src/lib/image.ts           decode, loadImage, resizeToJpeg, prepareUpload, drawCover, composeFrame, detectSlots, toBlob,
+                           Crop / CENTER_CROP / MAX_ZOOM / panCrop (per-slot position + zoom)
 src/lib/video.ts           openVideo → VideoReader (engine 'decoder' | 'element': width, height, duration, fps, extract,
                            dispose), planFrames, VideoReadError (browser-only)
 src/lib/zip.ts             zipFiles([{name, blob}]) via fflate (level 0), used by the gallery's desktop "Download all"
@@ -179,7 +191,7 @@ src/components/FlipbookPlayer.tsx Animated page player (preloads, tap = play/pau
 src/components/TakeCard.tsx     Admin take: designed preview (from thumbs), design select, cover toggle/title/subtitle,
                                 "Save design & remake video", Make/Download video, Download GIF, Print PDF (A4/Letter/4R,
                                 `flipbook:paper`; 4R shows a "print borderless" hint), delete. `pageLoader()` prefetches full pages per job
-src/components/Composer.tsx     Frame picker, slot assignment, live preview, full-res render + upload
+src/components/Composer.tsx     Frame picker, slot assignment, drag/zoom per slot, live canvas preview, full-res render + upload
 src/components/RouteError.tsx  App error page; auto-reloads once (sessionStorage flag) when a lazy chunk fails to load
 src/components/QrCode.tsx, SessionStatus.tsx
 
@@ -231,8 +243,8 @@ sessions/{sessionId}/{raw|framed|frame}/{photoId}_thumb.jpg
 templates/{templateId}.png
 sessions/{sessionId}/frame/{takeId}.mp4          (rendered flipbook video, overwritten on re-render)
 ```
-Deleting a session = list + remove the `sessions/{id}/raw`, `/framed` and `/frame` folders (`deleteSessionFiles`;
-Supabase `list()` is one level deep, so new kinds need adding there). Bucket limits: 25 MB per file, JPEG/PNG only.
+Same keys in R2 and Supabase. Deleting a session = `store.list('sessions/{id}/')` (all kinds, recursive: R2 lists by
+prefix, the Supabase backend walks its one-level `list()`) + `store.remove()`. Supabase bucket limits: 25 MB per file.
 An older schema had `photos.r2_key`; `schema.sql` renames it to `storage_key` if present.
 
 ---
@@ -267,8 +279,14 @@ Conventions:
   `ADMIN_EMAILS` is set, email in that list.
 - Every `/api` route except `/api/health` returns 503 with a clear message if Supabase env is missing/placeholder.
 - When writing files + DB together, remove the uploaded files if anything fails (see `uploadPhoto`, `createTemplate`).
-- Storage helpers: `putObject`, `removeObjects` (batches of 100), `serveObject`, `deleteSessionFiles`. All storage access goes
-  through these, so switching to R2 later only means changing them (via R2's S3 API with keys in env).
+- Storage: handlers get `store: Storage` (from `createStorage(env, sb, STORAGE_BUCKET)`) next to `sb`; all file access goes
+  through it. `serveObject` adds `cache-control`, `accept-ranges` and `content-disposition` to `store.get()`'s Response.
+  R2 details: PUT bodies are buffered (≤ 4 MB) so the payload hash is signed; **DeleteObjects** (1000 keys/request) needs a
+  `Content-MD5` (from `node:crypto`; Web Crypto has no MD5); `ListObjectsV2` pages via `continuation-token`; GET forwards the
+  `Range` header so R2 answers 206/416 itself and the body streams through **`pipeThrough(new TransformStream())`**: handing
+  `res.body` straight to a new Response broke ~1 in 8 parallel downloads, because Node's fetch cancels the body of a
+  garbage-collected Response whose stream nobody has locked yet ("Body is unusable"). Piping locks it immediately. `/api/health` reports `storage` and, with
+  `STORAGE_PROVIDER=r2`, names any missing `R2_*` key (503 on every route, like missing Supabase env).
 - Cron: `purgeExpired()` is idempotent (Vercel may skip or repeat runs) and handles ≤50 sessions per run whose `expires_at < now - PURGE_GRACE_DAYS`, deletes the session's files and
   photo rows and takes, sets `purged_at`. The session row is kept so the gallery can still say "expired".
 - `serveObject` answers `Range: bytes=…` with 206 + `content-range` (iOS Safari won't play `<video>` otherwise).
@@ -316,6 +334,15 @@ SVG frames **must have `width`/`height` attributes**. Frames should be designed 
 Preview: `composeFrame()` from **thumbnails** at `PREVIEW_HEIGHT` scale (fast). Save: re-composes from **full**
 images at template resolution, JPEG q0.92 + thumb, uploads as `kind:'framed'` with `template_id`.
 Draw order: white background → photos (cover-cropped into slots, empty slots grey) → overlay on top.
+**Move/zoom**: `crops` = one `Crop {x, y, zoom}` per slot. x/y are where the visible window sits in the spare image
+(0…1, 0.5 = centred, like `object-position`), zoom 1…`MAX_ZOOM` (3) on top of cover. Because they're relative, a crop set
+on the 480 px thumbnail gives the same framing on the full photo (verified on the saved file). The *selected filled* slot
+can be dragged (pointer capture; `touch-none` only on that slot so the page still scrolls elsewhere on a phone); the
+**Zoom** slider, the mouse wheel (native non-passive listener: React's wheel handlers are passive) and **Reset** sit under
+the preview. A newly placed photo starts centred. The preview is a `<canvas>` redrawn from cached decoded thumbnails on
+every change (cheap at 560 px), so dragging is live. Crops are not stored: only the rendered framed JPEG is.
+The preview is sized by **width** (`min(560 px tall equivalent, 100%)`) and the grid is `grid-cols-1` on phones, so a
+1200×1800 frame no longer sticks out at 390 px.
 
 ### Admin images
 `<img>` can't send auth headers, so admin photos are fetched via `adminApi.photoBlob()` (promise cache per page load)
@@ -329,7 +356,11 @@ second tap opens the share sheet; computers: `?download=1`). If no video was ren
 plain thumbs, without a save button. **Save GIF** (always shown) builds the GIF on the device from the thumbs + the take's
 design/cover ("Making GIF n/N…"), then the same share-sheet second tap, or a plain download where sharing files isn't
 supported. Mac Chrome also supports file sharing, so it gets the share sheet too. Frames are **excluded** from the lightbox, "All shots" and "Save all".
-Framed first (served **full size**: few and the hero, thumbs look soft on phones), then raw grid (thumbs); lightbox with keyboard + tap zones + download (`?download=1`).
+Framed first (served **full size**: few and the hero, thumbs look soft on phones), then raw grid (thumbs); lightbox with keyboard + tap zones.
+Lightbox save: on **touch devices that can share files** (`shareSingles` = `canShare` + `pointer: coarse`) the photo is
+fetched as soon as it shows (already in the HTTP cache from the `<img>`), so **Save photo** calls `navigator.share` straight
+from the tap (one tap; "Save Image" → Photos). A `?download=1` link would land in Files on iPhone. Computers, and phones if
+that fetch fails, get the **Download** link (`?download=1`).
 "Save all": on devices that can share files → fetch all, then a **second tap** opens `navigator.share({files})`
 (share needs a fresh user gesture); otherwise zip with `fflate.zipSync(level 0)` and download.
 
@@ -379,6 +410,10 @@ Variables (`VITE_*` are read at **build** time, so changing them needs a redeplo
 | `ADMIN_EMAILS` | API | Optional comma-separated allowlist |
 | `CRON_SECRET` | API | Random 16+ letters/digits. Vercel Cron sends `Authorization: Bearer <it>`; without it `/api/cron/purge` always returns 401 |
 | `PURGE_GRACE_DAYS` | API | Optional, default 3 |
+| `STORAGE_PROVIDER` | API | `r2` or `supabase` (default). Switch to `r2` only after `pnpm migrate:r2` |
+| `R2_ACCOUNT_ID` | API | Cloudflare → R2 → Overview |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | API | R2 API token, *Object Read & Write* on the bucket only. **Never** prefix with `VITE_` |
+| `R2_BUCKET` | API | Bucket name (public access off); `.env` has `flipbook-photos` |
 
 `vercel.json`: `outputDirectory: dist` (without it Vercel 404s everything), rewrites `/api/:path*` → `/api?__path=:path*`
 (Vercel also appends `path=`; `api/index.ts` strips both) and everything else → `/index.html` (static files are served first,
@@ -442,6 +477,24 @@ still works with prefetching. Method, if you repeat it:
   expiry → extend → purge → deletes. Browser phase (Chrome via DevTools protocol): log in through the form (React inputs
   need the native value setter + `input` event), Auto-fill + Save framed photo, check composited pixel colours, and the
   gallery at 390px width (images load, no horizontal scroll, lightbox, unknown slug).
+- Storage refactor test (2026-12-09): `r2Storage` against an in-memory S3 mock that replaces `globalThis.fetch` (checks the
+  SigV4 `Authorization` header, Content-MD5 on DeleteObjects, 3-key list pages, ranges 206/416, escaped keys, error codes:
+  16 checks; Node imports `server/storage.ts` directly), plus the whole file API on the Supabase backend through `pnpm dev`
+  (upload, serve, download header, video ranges, overwrite, delete photo/session/template, purge: 17 checks), plus a local
+  `vercel build` (function bundles `server/storage.js` + aws4fetch; health names missing `R2_*` keys).
+  **Real R2 (same day)**: connection probe (put/get/range/list/delete), `pnpm migrate:r2` copied **1787 files / 272 MB in
+  3 min 40 s** (286 orphan files of a deleted Nov-10 test take were skipped), 38 random files identical by SHA-256 + content
+  type, 360/360 parallel reads with forced GC (`node --expose-gc`) after the pipe fix, the API suite on R2 (18 checks), and
+  all 920 files of the 11 live sessions served through `pnpm dev` from R2 (6 at a time like a browser: firing hundreds at
+  once makes the dev server refuse connections, which is the test, not the app).
+- Composer move/zoom test (2026-12-09, 22 checks): seed a session with the service key using a 1200×1600 JPEG in three
+  horizontal bands (red/green/blue, made with ffmpeg `vstack`), restore the temp user's session by putting it in
+  `localStorage` (`sb-<ref>-auth-token`) instead of the login form, then read preview-canvas colours inside slot 1:
+  centred → green, mouse drag down → red, drag up → blue, zoom 3 → near-top also blue, wheel zooms out, Reset → green;
+  phone (390 px, `Emulation.setTouchEmulationEnabled`): Pastel fits, touch drag works and doesn't scroll the page. The
+  saved full-size framed JPEG is sampled with ffmpeg (`crop=2:2`: 1×1 fails on 4:2:0 JPEGs). Gallery: stub
+  `Navigator.prototype.share/canShare` and check one tap on **Save photo** shares one JPEG (raw + framed); desktop shows
+  the Download link. In CDP waits, return booleans (`!!el`): DOM nodes can't be returned by value.
 - Run your own dev server on a separate port (`pnpm dev --port 5199 --strictPort`) as a tracked background task and stop
   it by task/PID. **Never `pkill` vite or delete `node_modules/.vite`**: the user may have their own dev server running.
 - The installed frames are in the project, so the composer opens on "Classic strip"; a UI test must click its own test frame first.
@@ -459,9 +512,10 @@ still works with prefetching. Method, if you repeat it:
 ## 11. Gotchas
 
 - **Supabase free projects pause after ~1 week of inactivity.** A paused project looks like network errors.
-- **Supabase Storage free**: **1 GB** files, **~5 GB/month egress** shared with DB traffic. Every gallery thumbnail and
-  download is proxied by the API but still counts as Supabase egress (and as Vercel function traffic). ~20 MB per session → ~50 live sessions.
-  Browser resizing keeps photos ~0.5–1 MB; never store camera originals. Upgrade path: Cloudflare R2 (10 GB, free egress).
+- **Cloudflare R2 free**: **10 GB** files, free egress, 1M Class A (writes/lists) + 10M Class B (reads) a month. ~20 MB per
+  session → ~500 live sessions. Downloads still pass through the Vercel function, so Vercel Hobby bandwidth is the next
+  limit. Browser resizing keeps photos ~0.3–1 MB (measured 2026-12-09: 872 raw photos = 257 MB); never store camera originals.
+- **Supabase Storage free** (if `STORAGE_PROVIDER=supabase`): **1 GB** files, **~5 GB/month egress** shared with DB traffic.
 - `createImageBitmap` on 40+ MP JPEGs uses a lot of memory. Upload concurrency is capped at 2 and bitmaps are `.close()`d.
 - Canvas reads (compose, detect) need **same-origin** images. That's why overlays are served through `/api/templates/:id/overlay`.
   Don't switch to public bucket URLs without adding CORS handling + `crossOrigin`.
