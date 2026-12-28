@@ -58,6 +58,11 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
 4. `pnpm dev` → open the printed URL + `/admin`. `/api/*` runs inside the Vite dev server.
    `GET /api/health` reports whether the API's env is complete and which storage it uses (`"storage": "r2"`).
 
+**While Potreka v1.1 is being built** (since 2026-12-28, plan in `docs/potreka-v1.1-plan.md`): on the maintainer's Mac, `.env`
+points at the new Supabase project `potreka` and R2 bucket `potreka`, filled with made-up data only. The live keys (current
+project, `flipbook-photos`) are kept in `.env.live.local`. Anything run with `.env` (`pnpm dev`, `pnpm migrate:r2`) therefore
+works on the new project, not on the live site.
+
 ## Scripts
 
 | Command | What it does |
@@ -142,10 +147,14 @@ anytime within that hour.
 5. Run `pnpm migrate:r2` once more: it copies anything uploaded between step 2 and the redeploy.
 6. After a few days of everything working, empty the Supabase `photos` bucket (Storage → photos) to free that space.
 
+The live project finished this on 2026-12-11: R2 holds the only copy of the files now.
+
 ## Free-tier limits to keep in mind
 
 - **Cloudflare R2** free: **10 GB** files, no egress fees, 1M writes + 10M reads a month. At ~20 MB per session that's
   ~500 live sessions.
+- **Vercel Hobby** is for non-commercial use only and includes 10 GB a month through functions. Staying on it for now
+  (2026-12-12); the alternatives are compared in `AGENTS.md` §1.
 - Files are still downloaded **through the Vercel function**, so Vercel Hobby's monthly bandwidth is the next limit
   (much larger than Supabase's 5 GB).
 - **Supabase** free (DB + login): the project **pauses after ~1 week idle**. If you stay on Supabase Storage: **1 GB**

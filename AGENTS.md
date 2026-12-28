@@ -28,10 +28,19 @@ Deliberately **out of scope for now** (user decisions, 2026-11-07). Don't build 
 
 Constraint: everything must run on **free tiers**: Supabase free (DB, auth) + Cloudflare R2 free (files) + Vercel Hobby (hosting + API + cron).
 Hosting decision (2026-11-08): the user deploys on **Vercel**. The API was first a Cloudflare Worker and was ported to a
-Vercel Function; Cloudflare is no longer used anywhere.
+Vercel Function (Cloudflare is now used only for R2 file storage).
+Hosting review (2026-12-12): the user chose to **stay on Vercel Hobby for now**. Known limits: Hobby is for non-commercial use
+only, and includes 10 GB/month of traffic through functions (every photo passes through one; a 319-photo session is 134 MB
+per full download). If that changes: **Cloudflare Workers Paid** ($5/month, no traffic charge) is the first choice; Netlify
+Free ($0, client work allowed) is the fallback, but 300 credits/month ≈ 5 GB plus deploys, then the whole site pauses.
+Workers *Free* is not suitable: 10 ms CPU per request is too tight for uploads (measured in local workerd: ~3.5 ms for
+0.3 MB, ~9 ms for 4 MB on a fast Mac), and its 50 subrequests per request would break `purgeExpired` at ~10 sessions.
 Storage decision (2026-11-08): the user chose **Supabase Storage over Cloudflare R2** to avoid extra setup for the
 prototype, accepting the 1 GB / ~5 GB egress limits.
 **Moved to Cloudflare R2 (2026-12-09, user decision)** at 280 MB / 27 % of the Supabase quota, for 10 GB and free egress.
+Production switched the same day; on 2026-12-11 the Supabase `photos` bucket was **emptied** (2,073 files: the 1,787 copied
+to R2 + 286 orphans, checked file by file first). R2 is now the only copy: going back to `supabase` would need the files
+copied back first.
 Both backends stay behind `server/storage.ts`, picked by the explicit `STORAGE_PROVIDER` (`r2` | `supabase`): an implicit
 "R2 if keys exist" switch would silently fall back to an empty Supabase store if a key went missing on Vercel. Files still
 go through the API (expiry check, same-origin for canvas); direct presigned R2 URLs are the next step only if Vercel
@@ -398,6 +407,13 @@ Extend: `max(now, expires_at) + 30 days`. Rename via `window.prompt`. Delete via
 ---
 
 ## 9. Env & config
+
+**During the v1.1 build (since 2026-12-28, see `docs/potreka-v1.1-plan.md`)** the local `.env` points at the new Supabase
+project `potreka` (org Crelog Studios) and the R2 bucket `potreka`, which hold made-up data only (8 built-in frames copied from
+live with the same IDs, 3 demo sessions). The live keys are in `.env.live.local` (ignored by git via `*.local`; Vite only loads it
+with `--mode live`, so it's never picked up by accident). Never point `.env` at live while building, and never run test
+scripts against `.env.live.local`. From launch day the new project and bucket are production and the old pair becomes the test
+pair (plan §8).
 
 `.env` (gitignored) holds everything. Vite exposes only `VITE_*` to the browser bundle; the dev middleware reads **all** keys
 with `loadEnv(mode, root, '')` on every request. On Vercel, the same keys are set in Project → Settings → Environment
