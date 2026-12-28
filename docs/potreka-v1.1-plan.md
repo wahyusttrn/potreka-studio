@@ -438,20 +438,21 @@ subscription_events  id, studio_id, action, details jsonb, actor, created_at    
 Each phase ends with something to look at and approve. Sizes are relative.
 
 ### Phase 0 · Safe workspace (small)
-- [ ] **Wahyu:** create the Supabase project `potreka` in the organization **Crelog Studios** (separate from the current project's
+- [x] **Wahyu:** create the Supabase project `potreka` in the organization **Crelog Studios** (separate from the current project's
       organization, so it can be upgraded to Pro on its own). Turn off public sign-up, turn on automatic RLS, run
       `supabase/schema.sql`.
-- [ ] **Wahyu:** create the new R2 bucket (`potreka`) with its own key, limited to that bucket. The current key already reaches only
+- [x] **Wahyu:** create the new R2 bucket (`potreka`) with its own key, limited to that bucket. The current key already reaches only
       `flipbook-photos` (checked 2026-12-28).
-- [ ] Local keys: `.env` points at the new project and the new bucket while we build. The current live keys move to
+- [x] Local keys: `.env` points at the new project and the new bucket while we build. The current live keys move to
       `.env.live.local`. Both files are ignored by git.
-- [ ] On Vercel, **Production** keeps the current project until launch; **Preview** gets the build keys. Do this **before pushing
+- [x] On Vercel, **Production** keeps the current project until launch; **Preview** gets the build keys. Do this **before pushing
       `v1.1`**, otherwise its preview could use live data.
 - [ ] Add made-up data: two studios with a login each, a platform admin login, a few sessions. No real customer photos.
-- [ ] Tag today's live version `v1.0.0` (commit `e0131ec`).
+- [x] Tag today's live version `v1.0.0` (commit `e0131ec`).
 - [ ] **Wahyu, before "Potreka" appears in any post:** check PDKI (classes 9, 41, 42), then take `@potreka` on Instagram and TikTok
       and register `potreka.id` and `potreka.com`.
-- [ ] Rename the GitHub repo and `package.json` to `potreka`, version `1.1.0`. Check that Vercel still deploys.
+- [x] Rename the GitHub repo to `potreka-studio` (done 2026-12-28, github.com/wahyusttrn/potreka-studio) and `package.json` to
+      `potreka-studio`, version `1.1.0`. The Vercel project keeps its name, so the live address doesn't change.
 
 *Optional, for Instagram content:* run v1.0.0 from a second folder (`git worktree`) with made-up sessions, never with real
 customers. Easiest after launch: the old project keeps v1.0.0's layout once its customer data is wiped. Before launch: a local
