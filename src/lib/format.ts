@@ -17,6 +17,11 @@ export function daysLeft(iso: string, now = Date.now()) {
   return Math.ceil((new Date(iso).getTime() - now) / DAY_MS)
 }
 
+/**
+ * The customer's gallery link (also in the QR code). VITE_PUBLIC_URL fixes the address, so a link made on a
+ * preview or old address still points at the live site; without it, the address the admin is open on.
+ */
 export function publicLink(slug: string) {
-  return `${window.location.origin}/s/${slug}`
+  const base = (import.meta.env.VITE_PUBLIC_URL as string | undefined)?.trim().replace(/\/+$/, '') || window.location.origin
+  return `${base}/s/${slug}`
 }

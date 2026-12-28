@@ -82,7 +82,7 @@ export const adminApi = {
   deleteTemplate: (id: string) => request<{ ok: true }>(`/api/admin/templates/${id}`, { method: 'DELETE' }),
   purgeNow: () => request<{ purged: number }>('/api/admin/purge', { method: 'POST' }),
 
-  /** Admin photos need the auth header, so they're fetched as blobs (cached per page load). */
+  /** Admin photos need the auth header, so they're fetched as blobs (cached until the login changes). */
   photoBlob(id: string, variant: PhotoVariant): Promise<Blob> {
     const k = `${id}/${variant}`
     let p = blobCache.get(k)
@@ -93,6 +93,32 @@ export const adminApi = {
     }
     return p
   },
+  /** Object URL for <img>, made once per photo and revoked when the login changes. */
+  async photoUrl(id: string, variant: PhotoVariant): Promise<string> {
+    const k = `${id}/${variant}`
+    const owner = cacheOwner
+    const blob = await adminApi.photoBlob(id, variant)
+    let url = urlCache.get(k)
+    if (!url) {
+      url = URL.createObjectURL(blob)
+      if (owner === cacheOwner) urlCache.set(k, url) // a logout while loading: don't keep it
+    }
+    return url
+  },
+  cachedPhotoUrl: (id: string, variant: PhotoVariant) => urlCache.get(`${id}/${variant}`) ?? null,
 }
 
 const blobCache = new Map<string, Promise<Blob>>()
+const urlCache = new Map<string, string>()
+
+// A studio PC can be shared, and logins can switch in the same tab: the previous login's photos
+// must not stay in memory (or be shown from it) after a logout or a different login.
+let cacheOwner: string | null | undefined
+supabase.auth.onAuthStateChange((_event, session) => {
+  const owner = session?.user.id ?? null
+  if (owner === cacheOwner) return
+  cacheOwner = owner
+  blobCache.clear()
+  for (const url of urlCache.values()) URL.revokeObjectURL(url)
+  urlCache.clear()
+})

@@ -472,9 +472,11 @@ Done 2026-12-28: schema run on the new project, 66/66 isolation checks (15 fail 
 bites), 14/14 browser checks at 390 px. Demo data: Studio Contoh A (3 sessions) and B (1), logins in `.demo-logins.local`.
 
 ### Phase 2 · Studio-aware screens (medium)
-- [ ] Studio name in the header, sessions and frames per studio.
-- [ ] Frames split into the studio's own and Potreka frames.
-- [ ] `PUBLIC_URL`, clearing photos on logout.
+- [x] Studio name in the header, sessions and frames per studio.
+- [x] Frames split into the studio's own and Potreka frames (the old "Samples" buttons are gone: they're Potreka frames now).
+- [x] `PUBLIC_URL` (as `VITE_PUBLIC_URL`, read when building), clearing photos on logout.
+
+Done 2026-12-28: 14/14 browser checks at 390 px.
 
 ### Phase 3 · Look and studio branding (medium)
 - [ ] Mockups of login, sessions and gallery. **Approval before building.**
@@ -525,7 +527,7 @@ going back only means pointing the app at the current project again.
 2. Wipe the new project, empty the new bucket, and set the project up fresh: final `schema.sql`, studio #1 on the Studio plan with no end date (the founder price
    starts once hosting has moved), the friend's new login, Wahyu's platform admin login, the 8 built-in frames as Potreka frames.
 3. Copy the real data and files with the script (about 700 MB, a few minutes). Run `--check` until it reports nothing missing.
-4. On Vercel, switch **Production** to the new project's and the new bucket's keys. Merge `v1.1` into `main` and tag it `v1.1.0`. The `VITE_` keys are
+4. On Vercel, switch **Production** to the new project's and the new bucket's keys, and set `VITE_PUBLIC_URL` to the live address. Merge `v1.1` into `main` and tag it `v1.1.0`. The `VITE_` keys are
    read when building, so this deploy picks them up.
 5. Check: the friend signs in with his new login, his sessions are there, an old QR code and a new one work, upload, flipbook,
    framing and the platform admin work, and `/api/health` is fine.

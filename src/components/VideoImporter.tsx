@@ -4,6 +4,7 @@ import { defaultCover, loadDesign } from '../lib/flipbook'
 import { decode } from '../lib/image'
 import { DEFAULT_FLIPBOOK_FPS, FRAME_MAX_EDGE, MAX_TAKE_FRAMES, type Photo, type Take, type Template } from '../lib/shared'
 import { openVideo, planFrames, type ExtractedFrame, type VideoReader } from '../lib/video'
+import { DesignOptions } from './DesignOptions'
 import { FlipbookPlayer } from './FlipbookPlayer'
 import { Button, ErrorText, Spinner } from './ui'
 
@@ -322,11 +323,7 @@ export function VideoImporter({
                     className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5"
                   >
                     <option value="">Plain pages</option>
-                    {designs.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
+                    <DesignOptions designs={designs} />
                   </select>
                 </label>
                 <label className="flex items-center gap-2">

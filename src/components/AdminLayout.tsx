@@ -8,13 +8,13 @@ const linkClass = ({ isActive }: { isActive: boolean }) =>
 
 export function AdminLayout() {
   // undefined = loading, null = this login has no studio (the database only shows a login its own studio)
-  const [studio, setStudio] = useState<{ id: string } | null | undefined>(undefined)
+  const [studio, setStudio] = useState<{ id: string; name: string } | null | undefined>(undefined)
   const [error, setError] = useState<unknown>(null)
   useEffect(() => {
     let alive = true
     supabase
       .from('studios')
-      .select('id')
+      .select('id, name')
       .maybeSingle()
       .then(({ data, error }) => {
         if (!alive) return
@@ -44,7 +44,11 @@ export function AdminLayout() {
     <div className="min-h-dvh">
       <header className="sticky top-0 z-20 border-b border-stone-200 bg-stone-50/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-3">
-          <span className="font-display mr-3 text-xl">Flipbook</span>
+          {/* Potreka + the studio's name; the name truncates so the header still fits at 390 px */}
+          <div className="mr-3 flex min-w-0 flex-col leading-tight">
+            <span className="font-display text-xl">Potreka</span>
+            {studio && <span className="max-w-32 truncate text-xs text-stone-500 sm:max-w-56">{studio.name}</span>}
+          </div>
           <NavLink to="/admin" end className={linkClass}>
             Sessions
           </NavLink>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { adminApi, publicApi } from '../lib/api'
+import { FRAME_GROUPS, isPotreka } from '../lib/frames'
 import {
   CENTER_CROP,
   MAX_ZOOM,
@@ -215,19 +216,29 @@ export function Composer({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {templates.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => chooseTemplate(t.id)}
-            className={`rounded-lg px-3 py-1.5 text-sm ring-1 ${
-              t.id === templateId ? 'bg-stone-900 text-white ring-stone-900' : 'bg-white ring-stone-300 hover:bg-stone-100'
-            }`}
-          >
-            {t.name} <span className="opacity-60">· {t.slots.length}</span>
-          </button>
-        ))}
+      <div className="space-y-2">
+        {FRAME_GROUPS.map((g) => {
+          const list = templates.filter((t) => isPotreka(t) === g.potreka)
+          if (!list.length) return null
+          return (
+            <div key={g.label} className="flex flex-wrap items-center gap-2">
+              {/* Only label the groups when the studio has frames of its own */}
+              {templates.some((t) => !isPotreka(t)) && <span className="w-full text-xs text-stone-500">{g.label}</span>}
+              {list.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => chooseTemplate(t.id)}
+                  className={`rounded-lg px-3 py-1.5 text-sm ring-1 ${
+                    t.id === templateId ? 'bg-stone-900 text-white ring-stone-900' : 'bg-white ring-stone-300 hover:bg-stone-100'
+                  }`}
+                >
+                  {t.name} <span className="opacity-60">· {t.slots.length}</span>
+                </button>
+              ))}
+            </div>
+          )
+        })}
       </div>
 
       {template && (

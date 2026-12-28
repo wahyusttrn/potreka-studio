@@ -177,7 +177,8 @@ src/lib/shared.ts          Types + constants shared by app AND API (Session, Pho
                            PublicSession, SESSION_DAYS, RAW_MAX_EDGE, THUMB_MAX_EDGE, MAX_UPLOAD_BYTES, STORAGE_BUCKET, storageKeys, isExpired)
 src/lib/supabase.ts        Browser supabase client + isSupabaseConfigured (placeholder-aware)
 src/lib/publicApi.ts       ApiError + public endpoints (NO supabase import)
-src/lib/api.ts             Authed request() + adminApi (uploads, deletes, photoBlob cache); re-exports publicApi
+src/lib/api.ts             Authed request() + adminApi (uploads, deletes, photoBlob / photoUrl caches, emptied when the
+                           signed-in user changes); re-exports publicApi
 src/lib/image.ts           decode, loadImage, resizeToJpeg, prepareUpload, drawCover, composeFrame, detectSlots, toBlob,
                            Crop / CENTER_CROP / MAX_ZOOM / panCrop (per-slot position + zoom)
 src/lib/video.ts           openVideo → VideoReader (engine 'decoder' | 'element': width, height, duration, fps, extract,
@@ -195,13 +196,17 @@ src/lib/flipbookPdf.ts     makeFlipbookPdf → PDF Blob. Sheet layouts in PAPER:
                            to edge, no margins/marks/text (borderless photo print). All: grey cut lines, vertical page
                            numbers in the binding margin, Latin-1 text only
 src/lib/download.ts        downloadBlob(blob, filename)
-src/lib/format.ts          DAY_MS, formatDate, formatDateTime, daysLeft, publicLink
+src/lib/format.ts          DAY_MS, formatDate, formatDateTime, daysLeft, publicLink (VITE_PUBLIC_URL, else the open address)
+src/lib/frames.ts          isPotreka, ownFirst (studio's frames first), FRAME_GROUPS ("Your frames" / "Potreka frames")
 src/lib/slug.ts            randomSlug(): 10 chars, no look-alike characters
 
 src/components/ui.tsx      Button (primary|secondary|ghost|danger), Spinner, Card, ErrorText, Badge
 src/components/useAuth.ts  Supabase session hook (undefined = loading, null = logged out)
-src/components/RequireAuth.tsx, SetupNotice.tsx, AdminLayout.tsx
-src/components/AdminImage.tsx   <img> for admin-only photos (fetched as blob with auth header)
+src/components/RequireAuth.tsx, SetupNotice.tsx
+src/components/AdminLayout.tsx  Header "Potreka" + studio name (from `studios`, RLS returns only the login's own);
+                                "No studio for this login" page when there is none
+src/components/DesignOptions.tsx  <option>s for flipbook design selects, in optgroups when the studio has own designs
+src/components/AdminImage.tsx   <img> for admin-only photos (adminApi.photoUrl: blob with auth header → object URL)
 src/components/Uploader.tsx     Drag/drop + picker: images → resize + upload (concurrency 2); a video → onVideo(file)
 src/components/VideoImporter.tsx  Video → pages: preview, fps detection, pages/s select, trim, page design + cover
                                 (`flipbook:design`, `flipbook:cover`), auto/pick mode (`flipbook:rate`, `flipbook:mode`),
@@ -217,9 +222,11 @@ src/components/QrCode.tsx, SessionStatus.tsx
 
 src/pages/Login.tsx, Sessions.tsx (list + create), SessionDetail.tsx (link/QR, 1 photos & video, 2 flipbook takes,
           3 frame composer, 4 framed results),
-          Templates.tsx (frames list + new frame with auto slot detection), Gallery.tsx (public), NotFound.tsx
+          Templates.tsx (frames per kind, split into the studio's own and Potreka frames; new frame with auto slot
+          detection; Delete only on own frames), Gallery.tsx (public), NotFound.tsx
 
-public/sample-frames/      Sample frames (SVG, transparent holes), listed in SAMPLES in Templates.tsx:
+public/sample-frames/      Sources of the 8 Potreka frames (SVG, transparent holes). Not offered in the app any more (v1.1:
+                           they're Potreka frames every studio already has):
                            classic-strip.svg 600×1800 (4 slots), film-35mm.svg 1200×1800 (3), pastel-party.svg 1200×1800 (6);
                            flipbook designs (kind 'flipbook', 1800×1200, one 16:9 hole, left 300 px = binding margin):
                            flipbook-classic.svg, flipbook-pastel.svg, flipbook-film.svg (dark, opaque sprockets),
@@ -362,6 +369,8 @@ Upload PNG/SVG/WebP → rasterised to PNG at natural size → `detectSlots()` fi
 regions (alpha < 32) on a ≤600px downscale, drops regions < 0.5% of area, pads boxes by one sample, sorts in
 reading order → admin can edit x/y/w/h or remove slots → `adminApi.createTemplate`.
 SVG frames **must have `width`/`height` attributes**. Frames should be designed at print size (300 DPI).
+v1.1: a new frame belongs to the studio. The page lists **Your frames** and **Potreka frames** (studio_id null, read-only)
+per kind. Composer and design selects show the studio's own first (default choice), labelled only when it has some.
 
 ### Compose (`Composer.tsx`)
 `slots` = one photo id (or null) per template slot. Click a slot to select it, click a photo to assign it (it then jumps to the next empty slot).
@@ -379,8 +388,10 @@ The preview is sized by **width** (`min(560 px tall equivalent, 100%)`) and the 
 1200×1800 frame no longer sticks out at 390 px.
 
 ### Admin images
-`<img>` can't send auth headers, so admin photos are fetched via `adminApi.photoBlob()` (promise cache per page load)
-and shown as object URLs (`AdminImage`). Full-size blobs are only fetched when needed (compose / Save button).
+`<img>` can't send auth headers, so admin photos are fetched via `adminApi.photoBlob()` (promise cache) and shown as
+object URLs (`adminApi.photoUrl`, `AdminImage`). Both caches are emptied (URLs revoked) as soon as the signed-in user
+changes (`onAuthStateChange`), so a logout or another login on a shared studio PC can't show the previous studio's photos
+(verified: an old blob URL no longer loads after logout). Full-size blobs are only fetched when needed (compose / Save button).
 Never pre-load full images for grids.
 
 ### Public gallery (`Gallery.tsx`)
@@ -446,6 +457,7 @@ Variables (`VITE_*` are read at **build** time, so changing them needs a redeplo
 
 | Key | Side | Notes |
 | --- | --- | --- |
+| `VITE_PUBLIC_URL` | browser | Optional. Address in gallery links and QR codes (e.g. the live domain), so links made on a preview or old address still point at the live site. Unset = the address the admin is open on. Set it on **Production only** (build time) |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | browser | URL `https://ggdwsnufmpcrcmdcpegz.supabase.co`. Key = **publishable** key `sb_publishable_…` (Settings → API Keys). Placeholders (`YOUR-PROJECT`, `your-…`) are treated as "not configured" → `SetupNotice` |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | API | Key = **secret** key `sb_secret_…` (Settings → API Keys). **Never** prefix with `VITE_` |
 | `PLATFORM_ADMIN_EMAILS` | API | Comma-separated platform admin logins (Potreka staff, no studio). Replaces v1.0's `ADMIN_EMAILS` |
@@ -484,6 +496,10 @@ After any change to `schema.sql`, `server/app.ts` routes or auth: `pnpm test:iso
 Phase 1 browser check (2026-12-28, 14 checks at 390 px): log in as each demo studio through the form, own sessions only,
 photos load, new session lands in the login's studio, B can't open A's session by URL, a login without a studio gets the
 notice. Demo logins of the test project are in `.demo-logins.local` (git-ignored).
+Phase 2 browser check (2026-12-28, 14 checks at 390 px, dev server with `--mode` + a temp `.env.<mode>.local` holding
+VITE_PUBLIC_URL): header name per studio, frames split with Delete only on own, own frame chosen first in the composer,
+grouped design select, link uses VITE_PUBLIC_URL, a blob URL stops loading after logout, B doesn't see A's frames.
+Demo studio A has its own frame "Strip Studio A" and design "Halaman Studio A".
 Smoke test the API: `pnpm dev`, then `curl localhost:<port>/api/health` (`{"ok":true}`, or 503 "Missing env" without keys),
 `/api/nope` (404 JSON), `/api/cron/purge` without the secret (401). `/s/anything` must return the SPA HTML.
 

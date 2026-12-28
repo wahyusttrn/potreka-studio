@@ -46,6 +46,7 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
    | --- | --- | --- |
    | `VITE_SUPABASE_URL` | `https://<project-ref>.supabase.co` (ref is in the dashboard URL, or click **Connect**) | browser |
    | `VITE_SUPABASE_ANON_KEY` | Settings → **API Keys** → Publishable key (`sb_publishable_…`) | browser |
+   | `VITE_PUBLIC_URL` | optional: the address for gallery links / QR codes (e.g. the live domain). Empty = the address you're on. Production only | browser |
    | `SUPABASE_URL` | same URL again | API |
    | `SUPABASE_SERVICE_ROLE_KEY` | Settings → **API Keys** → Secret keys (`sb_secret_…`, click the eye to reveal) | API only, never exposed |
    | `PLATFORM_ADMIN_EMAILS` | comma-separated Potreka staff logins (no studio; may run the cleanup) | API |

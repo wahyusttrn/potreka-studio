@@ -7,6 +7,7 @@ import { formatDateTime } from '../lib/format'
 import { decode, toBlob } from '../lib/image'
 import { prefetch } from '../lib/prefetch'
 import type { FlipbookCover, Photo, Take, Template } from '../lib/shared'
+import { DesignOptions } from './DesignOptions'
 import { FlipbookPlayer } from './FlipbookPlayer'
 import { Button, ErrorText, Spinner } from './ui'
 
@@ -217,11 +218,7 @@ export function TakeCard({
             className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5"
           >
             <option value="">Plain pages</option>
-            {designs.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
+            <DesignOptions designs={designs} />
           </select>
         </label>
         <label className="flex items-center gap-2">

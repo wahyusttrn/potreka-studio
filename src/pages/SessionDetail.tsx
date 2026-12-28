@@ -11,6 +11,7 @@ import { VideoImporter } from '../components/VideoImporter'
 import { adminApi } from '../lib/api'
 import { downloadBlob } from '../lib/download'
 import { DAY_MS, formatDate, publicLink } from '../lib/format'
+import { ownFirst } from '../lib/frames'
 import type { Photo, Session, Take, Template } from '../lib/shared'
 import { supabase } from '../lib/supabase'
 
@@ -51,8 +52,8 @@ export function SessionDetail() {
   const link = publicLink(session.slug)
   const raw = photos.filter((p) => p.kind === 'raw')
   const framed = photos.filter((p) => p.kind === 'framed')
-  const photoFrames = templates.filter((t) => t.kind === 'photo')
-  const flipbookDesigns = templates.filter((t) => t.kind === 'flipbook')
+  const photoFrames = ownFirst(templates.filter((t) => t.kind === 'photo'))
+  const flipbookDesigns = ownFirst(templates.filter((t) => t.kind === 'flipbook'))
   const replaceTake = (t: Take) => setTakes((all) => all.map((x) => (x.id === t.id ? t : x)))
   const framesOf = (takeId: string) =>
     photos.filter((p) => p.take_id === takeId).sort((a, b) => (a.frame_index ?? 0) - (b.frame_index ?? 0))

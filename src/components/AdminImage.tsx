@@ -2,25 +2,19 @@ import { useEffect, useState } from 'react'
 import { adminApi } from '../lib/api'
 import type { PhotoVariant } from '../lib/shared'
 
-const urls = new Map<string, string>()
-
-/** Object URL for an admin-only photo (fetched with the auth header). */
+/** Object URL for an admin-only photo (fetched with the auth header; cache cleared on logout). */
 function useAdminImageUrl(id: string, variant: PhotoVariant) {
-  const key = `${id}/${variant}`
-  const [url, setUrl] = useState(() => urls.get(key) ?? null)
+  const [url, setUrl] = useState(() => adminApi.cachedPhotoUrl(id, variant))
   useEffect(() => {
     let alive = true
     adminApi
-      .photoBlob(id, variant)
-      .then((blob) => {
-        if (!urls.has(key)) urls.set(key, URL.createObjectURL(blob))
-        if (alive) setUrl(urls.get(key)!)
-      })
+      .photoUrl(id, variant)
+      .then((u) => alive && setUrl(u))
       .catch(() => {})
     return () => {
       alive = false
     }
-  }, [id, variant, key])
+  }, [id, variant])
   return url
 }
 

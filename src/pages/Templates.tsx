@@ -1,20 +1,10 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Button, Card, ErrorText, Spinner } from '../components/ui'
 import { adminApi, publicApi } from '../lib/api'
+import { FRAME_GROUPS, isPotreka } from '../lib/frames'
 import { detectSlots, loadImage, toBlob } from '../lib/image'
 import type { Slot, Template, TemplateKind } from '../lib/shared'
 import { supabase } from '../lib/supabase'
-
-const SAMPLES: { name: string; url: string; kind: TemplateKind }[] = [
-  { name: 'Classic strip', url: '/sample-frames/classic-strip.svg', kind: 'photo' },
-  { name: 'Film 35mm', url: '/sample-frames/film-35mm.svg', kind: 'photo' },
-  { name: 'Pastel party', url: '/sample-frames/pastel-party.svg', kind: 'photo' },
-  { name: 'Flipbook classic', url: '/sample-frames/flipbook-classic.svg', kind: 'flipbook' },
-  { name: 'Flipbook pastel', url: '/sample-frames/flipbook-pastel.svg', kind: 'flipbook' },
-  { name: 'Flipbook film', url: '/sample-frames/flipbook-film.svg', kind: 'flipbook' },
-  { name: 'Flipbook retro', url: '/sample-frames/flipbook-retro.svg', kind: 'flipbook' },
-  { name: 'Flipbook comic', url: '/sample-frames/flipbook-comic.svg', kind: 'flipbook' },
-]
 
 const KIND_LABEL: Record<TemplateKind, string> = { photo: 'Photo frames', flipbook: 'Flipbook page designs' }
 
@@ -49,41 +39,52 @@ export function Templates() {
         <Spinner />
       ) : (
         (['photo', 'flipbook'] as const).map((kind) => {
-          const list = templates.filter((t) => t.kind === kind)
+          const ofKind = templates.filter((t) => t.kind === kind)
           return (
-            <section key={kind} className="space-y-3">
-              <h1 className="font-display text-2xl">
-                {KIND_LABEL[kind]} <span className="text-base text-stone-400">({list.length})</span>
-              </h1>
-              {list.length === 0 ? (
-                <p className="text-sm text-stone-500">None yet.</p>
-              ) : (
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-                  {list.map((t) => (
-                    <div key={t.id} className="space-y-2">
-                      <img
-                        src={publicApi.overlayUrl(t.id)}
-                        alt={t.name}
-                        className="checker w-full rounded-lg object-contain ring-1 ring-stone-200"
-                        style={{ aspectRatio: `${t.width} / ${t.height}` }}
-                      />
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-medium">{t.name}</p>
-                          <p className="text-xs text-stone-500">
-                            {t.width}×{t.height}px{t.kind === 'photo' ? ` · ${t.slots.length} photos` : ''}
-                          </p>
-                        </div>
-                        {t.studio_id && (
-                          <button type="button" onClick={() => remove(t)} className="text-xs text-red-700 hover:underline">
-                            Delete
-                          </button>
-                        )}
+            <section key={kind} className="space-y-4">
+              <h1 className="font-display text-2xl">{KIND_LABEL[kind]}</h1>
+              {FRAME_GROUPS.map((g) => {
+                const list = ofKind.filter((t) => isPotreka(t) === g.potreka)
+                return (
+                  <div key={g.label} className="space-y-2">
+                    <h2 className="text-sm font-medium text-stone-600">
+                      {g.label} <span className="text-stone-400">({list.length})</span>
+                    </h2>
+                    {g.potreka && list.length > 0 && (
+                      <p className="text-xs text-stone-500">Included with Potreka for every studio. They can't be changed or deleted.</p>
+                    )}
+                    {list.length === 0 ? (
+                      <p className="text-sm text-stone-500">{g.potreka ? 'None.' : 'None yet. Upload your own above.'}</p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+                        {list.map((t) => (
+                          <div key={t.id} className="space-y-2">
+                            <img
+                              src={publicApi.overlayUrl(t.id)}
+                              alt={t.name}
+                              className="checker w-full rounded-lg object-contain ring-1 ring-stone-200"
+                              style={{ aspectRatio: `${t.width} / ${t.height}` }}
+                            />
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="text-sm font-medium">{t.name}</p>
+                                <p className="text-xs text-stone-500">
+                                  {t.width}×{t.height}px{t.kind === 'photo' ? ` · ${t.slots.length} photos` : ''}
+                                </p>
+                              </div>
+                              {!isPotreka(t) && (
+                                <button type="button" onClick={() => remove(t)} className="text-xs text-red-700 hover:underline">
+                                  Delete
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    )}
+                  </div>
+                )
+              })}
             </section>
           )
         })
@@ -172,19 +173,6 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
             }}
           />
         </label>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-sm text-stone-500">Samples:</span>
-        {SAMPLES.map((s) => (
-          <button
-            key={s.url}
-            type="button"
-            onClick={() => load(s.url, s.name, s.kind)}
-            className="rounded-full bg-white px-3 py-1.5 text-sm ring-1 ring-stone-300 hover:bg-stone-100"
-          >
-            {s.name}
-          </button>
-        ))}
       </div>
       <p className="text-sm text-stone-500">
         <b>Photo frame:</b> design at print size (e.g. 1200×1800 for 4R, 600×1800 for a 2×6 strip at 300 DPI) and leave the
