@@ -12,8 +12,20 @@ export interface Slot {
   h: number
 }
 
+/** A Potreka customer: one photo studio, with one login (studio_logins). */
+export interface Studio {
+  id: string
+  name: string
+  logo_key: string | null
+  accent: string | null
+  whatsapp: string | null
+  session_days: number
+  created_at: string
+}
+
 export interface Session {
   id: string
+  studio_id: string
   slug: string
   name: string
   created_at: string
@@ -26,6 +38,8 @@ export type TemplateKind = 'photo' | 'flipbook'
 
 export interface Template {
   id: string
+  /** null = a Potreka frame: every studio can use it, none can change it */
+  studio_id: string | null
   kind: TemplateKind
   name: string
   width: number

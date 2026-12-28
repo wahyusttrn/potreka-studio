@@ -9,6 +9,8 @@
 //          GET  /api/public/sessions/:slug
 //          GET  /api/public/photos/:id/:variant[?download=1]
 //          GET  /api/templates/:id/overlay
+// Admin routes need a studio login (Bearer <Supabase access token>) and only ever touch that studio's
+// items: the router loads the item with the login's own token first (database rules apply), 404 if not theirs.
 // Admin:   GET    /api/admin/photos/:id/:variant
 //          POST   /api/admin/sessions/:id/photos   (multipart: full, thumb, kind, width, height, template_id?,
 //                                                    take_id + frame_index when kind = 'frame')
@@ -22,7 +24,7 @@
 //          DELETE /api/admin/sessions/:id
 //          POST   /api/admin/templates             (multipart: overlay, name, width, height, slots)
 //          DELETE /api/admin/templates/:id
-//          POST   /api/admin/purge                 (run the cleanup now)
+//          POST   /api/admin/purge                 (run the cleanup now; platform admin only)
 // Cron:    GET    /api/cron/purge                  (Authorization: Bearer $CRON_SECRET, sent by Vercel Cron)
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -45,8 +47,10 @@ import { createStorage, storageConfigError, type Storage, type StorageEnv } from
 export interface ServerEnv extends StorageEnv {
   SUPABASE_URL?: string
   SUPABASE_SERVICE_ROLE_KEY?: string
-  /** Optional comma-separated staff allowlist */
-  ADMIN_EMAILS?: string
+  /** Publishable key: the API uses it with a login's own token, so the database rules apply */
+  VITE_SUPABASE_ANON_KEY?: string
+  /** Comma-separated platform admin logins (Potreka staff, no studio). Empty = no platform admin */
+  PLATFORM_ADMIN_EMAILS?: string
   /** Days after expiry before files are deleted (default 3) */
   PURGE_GRACE_DAYS?: string
   /** Vercel sends it as `Authorization: Bearer …` on cron requests */
@@ -65,7 +69,7 @@ const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { 'cache-control': 'no-store' } })
 
 function configError(env: ServerEnv): string | null {
-  const missing = (['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'] as const).filter((k) => {
+  const missing = (['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_ANON_KEY'] as const).filter((k) => {
     const v = env[k]
     return !v || v.includes('YOUR-PROJECT') || v.startsWith('your-')
   })
@@ -79,19 +83,58 @@ function db(env: ServerEnv): SupabaseClient {
   })
 }
 
-async function requireAdmin(req: Request, env: ServerEnv, sb: SupabaseClient) {
+/** Supabase client acting as the signed-in login: the database rules (RLS) decide what it sees. */
+function asLogin(env: ServerEnv, token: string): SupabaseClient {
+  return createClient(env.SUPABASE_URL!, env.VITE_SUPABASE_ANON_KEY!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  })
+}
+
+async function signedIn(req: Request, sb: SupabaseClient) {
   const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
   if (!token) throw new HttpError(401, 'Not logged in')
   const { data, error } = await sb.auth.getUser(token)
   if (error || !data.user) throw new HttpError(401, 'Invalid session')
-  const allow = (env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean)
-  if (allow.length && !allow.includes((data.user.email ?? '').toLowerCase())) {
-    throw new HttpError(403, 'Not an admin')
+  return { user: data.user, token }
+}
+
+/** The studio a login belongs to. The platform admin and stray logins have none. */
+async function loginStudio(sb: SupabaseClient, userId: string): Promise<string> {
+  const { data, error } = await sb.from('studio_logins').select('studio_id').eq('user_id', userId).maybeSingle()
+  if (error) throw error
+  if (!data) throw new HttpError(403, 'This login is not linked to a studio')
+  return data.studio_id
+}
+
+function requirePlatformAdmin(env: ServerEnv, email: string | undefined) {
+  const allow = (env.PLATFORM_ADMIN_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)
+  if (!email || !allow.includes(email.toLowerCase())) throw new HttpError(403, 'Platform admin only')
+}
+
+const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
+
+type Owned = 'sessions' | 'takes' | 'photos' | 'templates'
+const ownedLabel: Record<Owned, string> = { sessions: 'Session', takes: 'Take', photos: 'Photo', templates: 'Template' }
+
+/** 404 (not 403) when the login can't see the item, so another studio's IDs reveal nothing. */
+async function checkOwned(asUser: SupabaseClient, table: Owned, id: string) {
+  if (!isUuid(id)) throw new HttpError(404, `${ownedLabel[table]} not found`)
+  const { data, error } = await asUser.from(table).select('id').eq('id', id).maybeSingle()
+  if (error) throw error
+  if (!data) throw new HttpError(404, `${ownedLabel[table]} not found`)
+}
+
+/** A frame the login may use: its studio's own or a Potreka frame, of the right kind. */
+async function checkFrame(asUser: SupabaseClient, id: unknown, kind: TemplateKind) {
+  const label = kind === 'flipbook' ? 'design_template_id' : 'template_id'
+  if (typeof id !== 'string' || !isUuid(id)) throw new HttpError(400, `Invalid "${label}"`)
+  const { data, error } = await asUser.from('templates').select('kind').eq('id', id).maybeSingle()
+  if (error) throw error
+  if (!data) throw new HttpError(400, `Unknown "${label}"`)
+  if (data.kind !== kind) {
+    throw new HttpError(400, kind === 'flipbook' ? 'Design must be a flipbook page template' : 'Frame must be a photo frame')
   }
-  return data.user
 }
 
 // ── Storage (server/storage.ts: Cloudflare R2 or Supabase Storage) ─────────
@@ -189,7 +232,7 @@ async function servePhoto(sb: SupabaseClient, store: Storage, id: string, varian
   return serveObject(store, key, download)
 }
 
-async function uploadPhoto(req: Request, sb: SupabaseClient, store: Storage, sessionId: string) {
+async function uploadPhoto(req: Request, sb: SupabaseClient, asUser: SupabaseClient, store: Storage, sessionId: string) {
   const { data: s, error } = await sb.from('sessions').select('id, purged_at').eq('id', sessionId).maybeSingle()
   if (error) throw error
   if (!s) throw new HttpError(404, 'Session not found')
@@ -202,13 +245,15 @@ async function uploadPhoto(req: Request, sb: SupabaseClient, store: Storage, ses
   const thumb = fileField(form, 'thumb', ['image/jpeg'])
   const width = intField(form, 'width')
   const height = intField(form, 'height')
-  const templateId = (form.get('template_id') as string | null) || null
+  // Only a framed photo records its frame
+  const templateId = kind === 'framed' ? (form.get('template_id') as string | null) || null : null
+  if (templateId) await checkFrame(asUser, templateId, 'photo')
   let takeId: string | null = null
   let frameIndex: number | null = null
   if (kind === 'frame') {
     takeId = String(form.get('take_id') ?? '')
     // Check the format here: an invalid uuid would otherwise surface as a 500 from Postgres.
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(takeId)) {
+    if (!isUuid(takeId)) {
       throw new HttpError(400, 'Missing or invalid "take_id"')
     }
     frameIndex = Number(form.get('frame_index'))
@@ -307,18 +352,14 @@ function parseCover(raw: unknown): FlipbookCover | null {
 }
 
 /** Change a take's design/cover. The old video no longer matches, so it's removed; the studio PC re-renders it. */
-async function updateTake(req: Request, sb: SupabaseClient, store: Storage, id: string) {
+async function updateTake(req: Request, sb: SupabaseClient, asUser: SupabaseClient, store: Storage, id: string) {
   const take = await loadTake(sb, id)
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
   if (!body) throw new HttpError(400, 'JSON body required')
   const patch: Record<string, unknown> = {}
   if ('design_template_id' in body) {
     const tid = body.design_template_id
-    if (tid !== null) {
-      const { data: t, error } = await sb.from('templates').select('kind').eq('id', String(tid)).maybeSingle()
-      if (error) throw new HttpError(400, 'Invalid "design_template_id"')
-      if (!t || t.kind !== 'flipbook') throw new HttpError(400, 'Design must be a flipbook page template')
-    }
+    if (tid !== null) await checkFrame(asUser, tid, 'flipbook')
     patch.design_template_id = tid
   }
   if ('cover' in body) patch.cover = parseCover(body.cover)
@@ -389,7 +430,7 @@ function parseSlots(raw: unknown, width: number, height: number): Slot[] {
   })
 }
 
-async function createTemplate(req: Request, sb: SupabaseClient, store: Storage) {
+async function createTemplate(req: Request, sb: SupabaseClient, store: Storage, studioId: string) {
   const form = await req.formData()
   const overlay = fileField(form, 'overlay', ['image/png'])
   const name = String(form.get('name') ?? '').trim()
@@ -407,7 +448,7 @@ async function createTemplate(req: Request, sb: SupabaseClient, store: Storage) 
   await store.put(overlay_key, overlay, 'image/png')
   const { data, error } = await sb
     .from('templates')
-    .insert({ id, kind, name, width, height, overlay_key, slots })
+    .insert({ id, studio_id: studioId, kind, name, width, height, overlay_key, slots })
     .select()
     .single()
   if (error) {
@@ -418,9 +459,11 @@ async function createTemplate(req: Request, sb: SupabaseClient, store: Storage) 
 }
 
 async function deleteTemplate(sb: SupabaseClient, store: Storage, id: string) {
-  const { data, error } = await sb.from('templates').select('overlay_key').eq('id', id).maybeSingle()
+  const { data, error } = await sb.from('templates').select('overlay_key, studio_id').eq('id', id).maybeSingle()
   if (error) throw error
   if (!data) throw new HttpError(404, 'Template not found')
+  // The router already checked the login can see it, so it's either theirs or a Potreka frame
+  if (!data.studio_id) throw new HttpError(403, "Potreka frames can't be deleted")
   await store.remove([data.overlay_key])
   const { error: delErr } = await sb.from('templates').delete().eq('id', id)
   if (delErr) throw delErr
@@ -461,30 +504,42 @@ export async function purgeExpired(env: ServerEnv) {
 // ── Router ────────────────────────────────────────────────────────────────
 
 const UUID = '([0-9a-f-]{36})'
-const routes: [method: string, pattern: RegExp, admin: boolean, handler: (ctx: {
+
+/** public = anyone; studio = a studio login, scoped to its studio; platform = PLATFORM_ADMIN_EMAILS */
+type Access = 'public' | 'studio' | 'platform'
+interface Ctx {
   req: Request
   env: ServerEnv
+  /** Service role: ignores the database rules. Only used after the router's checks */
   sb: SupabaseClient
+  /** The signed-in login's own client (studio routes); same as sb on public/platform routes */
+  asUser: SupabaseClient
+  /** The login's studio (studio routes); '' elsewhere */
+  studioId: string
   store: Storage
   url: URL
   p: string[]
-}) => Promise<Response>][] = [
-  ['GET', /^\/api\/public\/sessions\/([\w-]{4,64})$/, false, ({ sb, p }) => getPublicSession(sb, p[0])],
-  ['GET', new RegExp(`^/api/public/photos/${UUID}/(full|thumb)$`), false, ({ sb, p, url, store }) => servePhoto(sb, store, p[0], p[1], url, true)],
-  ['GET', new RegExp(`^/api/templates/${UUID}/overlay$`), false, ({ sb, p, store }) => serveOverlay(sb, store, p[0])],
-  ['GET', new RegExp(`^/api/admin/photos/${UUID}/(full|thumb)$`), true, ({ sb, p, url, store }) => servePhoto(sb, store, p[0], p[1], url, false)],
-  ['POST', new RegExp(`^/api/admin/sessions/${UUID}/photos$`), true, ({ req, sb, p, store }) => uploadPhoto(req, sb, store, p[0])],
-  ['POST', new RegExp(`^/api/admin/sessions/${UUID}/takes$`), true, ({ req, sb, p }) => createTake(req, sb, p[0])],
-  ['DELETE', new RegExp(`^/api/admin/takes/${UUID}$`), true, ({ sb, p, store }) => deleteTake(sb, store, p[0])],
-  ['PATCH', new RegExp(`^/api/admin/takes/${UUID}$`), true, ({ req, sb, p, store }) => updateTake(req, sb, store, p[0])],
-  ['POST', new RegExp(`^/api/admin/takes/${UUID}/video$`), true, ({ req, sb, p, store }) => uploadTakeVideo(req, sb, store, p[0])],
-  ['GET', new RegExp(`^/api/admin/takes/${UUID}/video$`), true, ({ req, sb, p, url, store }) => serveTakeVideo(req, sb, store, p[0], url, false)],
-  ['GET', new RegExp(`^/api/public/takes/${UUID}/video$`), false, ({ req, sb, p, url, store }) => serveTakeVideo(req, sb, store, p[0], url, true)],
-  ['DELETE', new RegExp(`^/api/admin/photos/${UUID}$`), true, ({ sb, p, store }) => deletePhoto(sb, store, p[0])],
-  ['DELETE', new RegExp(`^/api/admin/sessions/${UUID}$`), true, ({ sb, p, store }) => deleteSession(sb, store, p[0])],
-  ['POST', /^\/api\/admin\/templates$/, true, ({ req, sb, store }) => createTemplate(req, sb, store)],
-  ['DELETE', new RegExp(`^/api/admin/templates/${UUID}$`), true, ({ sb, p, store }) => deleteTemplate(sb, store, p[0])],
-  ['POST', /^\/api\/admin\/purge$/, true, async ({ env }) => json({ purged: await purgeExpired(env) })],
+}
+// [method, path, access, handler, owns]: with `owns`, the router checks the login can see that item
+// (p[0]) before the handler runs, so a handler can't forget it.
+const routes: [method: string, pattern: RegExp, access: Access, handler: (ctx: Ctx) => Promise<Response>, owns?: Owned][] = [
+  ['GET', /^\/api\/public\/sessions\/([\w-]{4,64})$/, 'public', ({ sb, p }) => getPublicSession(sb, p[0])],
+  ['GET', new RegExp(`^/api/public/photos/${UUID}/(full|thumb)$`), 'public', ({ sb, p, url, store }) => servePhoto(sb, store, p[0], p[1], url, true)],
+  ['GET', new RegExp(`^/api/templates/${UUID}/overlay$`), 'public', ({ sb, p, store }) => serveOverlay(sb, store, p[0])],
+  ['GET', new RegExp(`^/api/public/takes/${UUID}/video$`), 'public', ({ req, sb, p, url, store }) => serveTakeVideo(req, sb, store, p[0], url, true)],
+  ['GET', new RegExp(`^/api/admin/photos/${UUID}/(full|thumb)$`), 'studio', ({ sb, p, url, store }) => servePhoto(sb, store, p[0], p[1], url, false), 'photos'],
+  ['POST', new RegExp(`^/api/admin/sessions/${UUID}/photos$`), 'studio', ({ req, sb, asUser, p, store }) => uploadPhoto(req, sb, asUser, store, p[0]), 'sessions'],
+  ['POST', new RegExp(`^/api/admin/sessions/${UUID}/takes$`), 'studio', ({ req, sb, p }) => createTake(req, sb, p[0]), 'sessions'],
+  ['DELETE', new RegExp(`^/api/admin/takes/${UUID}$`), 'studio', ({ sb, p, store }) => deleteTake(sb, store, p[0]), 'takes'],
+  ['PATCH', new RegExp(`^/api/admin/takes/${UUID}$`), 'studio', ({ req, sb, asUser, p, store }) => updateTake(req, sb, asUser, store, p[0]), 'takes'],
+  ['POST', new RegExp(`^/api/admin/takes/${UUID}/video$`), 'studio', ({ req, sb, p, store }) => uploadTakeVideo(req, sb, store, p[0]), 'takes'],
+  ['GET', new RegExp(`^/api/admin/takes/${UUID}/video$`), 'studio', ({ req, sb, p, url, store }) => serveTakeVideo(req, sb, store, p[0], url, false), 'takes'],
+  ['DELETE', new RegExp(`^/api/admin/photos/${UUID}$`), 'studio', ({ sb, p, store }) => deletePhoto(sb, store, p[0]), 'photos'],
+  ['DELETE', new RegExp(`^/api/admin/sessions/${UUID}$`), 'studio', ({ sb, p, store }) => deleteSession(sb, store, p[0]), 'sessions'],
+  ['POST', /^\/api\/admin\/templates$/, 'studio', ({ req, sb, store, studioId }) => createTemplate(req, sb, store, studioId)],
+  ['DELETE', new RegExp(`^/api/admin/templates/${UUID}$`), 'studio', ({ sb, p, store }) => deleteTemplate(sb, store, p[0]), 'templates'],
+  // Cleans every studio, so not something a studio may trigger
+  ['POST', /^\/api\/admin\/purge$/, 'platform', async ({ env }) => json({ purged: await purgeExpired(env) })],
 ]
 
 /**
@@ -503,14 +558,25 @@ export async function handleApi(req: Request, env: ServerEnv, url = new URL(req.
       }
       return json({ purged: await purgeExpired(env) })
     }
-    for (const [method, pattern, admin, handler] of routes) {
+    for (const [method, pattern, access, handler, owns] of routes) {
       const m = url.pathname.match(pattern)
       if (!m || req.method !== method) continue
       const err = configError(env)
       if (err) throw new HttpError(503, err)
       const sb = db(env)
-      if (admin) await requireAdmin(req, env, sb)
-      return await handler({ req, env, sb, store: createStorage(env, sb, STORAGE_BUCKET), url, p: m.slice(1) })
+      const p = m.slice(1)
+      let asUser = sb
+      let studioId = ''
+      if (access !== 'public') {
+        const { user, token } = await signedIn(req, sb)
+        if (access === 'platform') requirePlatformAdmin(env, user.email)
+        else {
+          studioId = await loginStudio(sb, user.id)
+          asUser = asLogin(env, token)
+          if (owns) await checkOwned(asUser, owns, p[0])
+        }
+      }
+      return await handler({ req, env, sb, asUser, studioId, store: createStorage(env, sb, STORAGE_BUCKET), url, p })
     }
     throw new HttpError(404, 'Not found')
   } catch (e) {

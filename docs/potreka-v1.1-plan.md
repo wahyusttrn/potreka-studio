@@ -461,12 +461,15 @@ database (Supabase in Docker, made from the tag's own `schema.sql`). No real nam
 **Result:** we can break anything without touching the studio.
 
 ### Phase 1 · Studios and separation (large)
-- [ ] The v1.1 tables and policies in `supabase/schema.sql` (still safe to run twice). It's a fresh setup for the new project, so
+- [x] The v1.1 tables and policies in `supabase/schema.sql` (still safe to run twice). It's a fresh setup for the new project, so
       it doesn't need to stay compatible with v1.0.0.
-- [ ] Studio checks in every API route.
-- [ ] An isolation test kept in the repo, `pnpm test:isolation`. It runs only with keys marked as test keys, never on production.
+- [x] Studio checks in every API route (in the router, so a new route can't skip them).
+- [x] An isolation test kept in the repo, `pnpm test:isolation`. It runs only with keys marked as test keys, never on production.
 
 **Result:** studio A gets nothing from studio B, proven by tests. Screens look the same.
+
+Done 2026-12-28: schema run on the new project, 66/66 isolation checks (15 fail when the router check is removed, so the test
+bites), 14/14 browser checks at 390 px. Demo data: Studio Contoh A (3 sessions) and B (1), logins in `.demo-logins.local`.
 
 ### Phase 2 · Studio-aware screens (medium)
 - [ ] Studio name in the header, sessions and frames per studio.

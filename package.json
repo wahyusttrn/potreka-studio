@@ -9,7 +9,8 @@
     "typecheck": "tsc -b",
     "lint": "oxlint",
     "preview": "vite preview",
-    "migrate:r2": "node --env-file=.env scripts/migrate-to-r2.ts"
+    "migrate:r2": "node --env-file=.env scripts/migrate-to-r2.ts",
+    "test:isolation": "node --env-file=.env scripts/test-isolation.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
@@ -35,6 +36,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "babel-plugin-react-compiler": "^1.0.0",
     "oxlint": "^1.90.0",
+    "postgres": "^4.4.0",
     "tailwindcss": "^4.3.4",
     "typescript": "~7.0.2",
     "vite": "^8.3.6"

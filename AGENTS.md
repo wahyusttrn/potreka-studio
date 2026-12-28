@@ -81,7 +81,7 @@ Other deps: `@supabase/supabase-js`, `qrcode` (QR images), `fflate` (zip in brow
 
 ```
 Browser (React SPA, static from dist/)
- ├─ /admin/*  ── supabase-js (RLS, logged-in staff) ──► Supabase: sessions, templates (read/write), photos (read)
+ ├─ /admin/*  ── supabase-js (RLS, a studio's login) ──► Supabase: own studio's rows (read; session name/expiry write)
  │           └─ fetch /api/admin/* (Bearer <supabase access token>) ──► API
  └─ /s/:slug  ── fetch /api/public/* (no auth) ──► API
 API = handleApi() in server/app.ts
@@ -113,7 +113,14 @@ Key design decisions (and why):
 - **All image processing is in the browser** (canvas): resize before upload, frame compositing, hole detection.
   No server image processing, which keeps it free and simple.
 - **Photo rows are written only by the API** (service role), together with the file upload, so DB and storage stay consistent.
-  Sessions and templates' simple fields are written by the admin client directly through RLS.
+  The admin client only creates sessions and changes a session's name/expiry directly (RLS + column grants).
+- **Studios are kept apart by two locks (v1.1, 2026-12-28)**: (1) RLS: every policy is "this login's studio", through
+  `my_studio_id()` (security definer, reads `studio_logins`); (2) the API: admin routes declare which item they work on
+  (`owns`), and the router loads it **with the login's own token** (`asLogin`, publishable key + Bearer) before the handler
+  runs → 404 if the database doesn't show it to them, then the handler writes with the service role. The check lives in the
+  router so a new route can't forget it. 404, not 403, so another studio's IDs reveal nothing. Two triggers hold even for
+  the service role: a session never changes studio, and a photo/take can't use another studio's frame. `pnpm test:isolation`
+  proves it (66 checks); removing the router check makes 15 of them fail (verified).
 - **Public gallery never talks to Supabase directly**; it goes through the API, which enforces expiry.
 - **Lazy-only deps must be pre-bundled**: anything imported only from lazy admin routes goes in `optimizeDeps.include`
   (`vite.config.ts`). Otherwise Vite discovers it on first visit, re-optimizes, and the chunk import fails
@@ -154,7 +161,11 @@ server/app.ts              API: handleApi(req, env, url?), ServerEnv, router tab
 server/devApi.ts           Vite plugin: serves /api/* in `pnpm dev` with handleApi (Node req → Web Request)
 api/index.ts               Vercel Function entry (`export default { fetch }`); restores the path from `__path`
 vercel.json                framework vite, pnpm install/build, outputDirectory dist, rewrites, crons
-supabase/schema.sql        Tables, indexes, RLS, storage bucket. Idempotent; run in Supabase SQL editor
+supabase/schema.sql        Tables, indexes, RLS, triggers, storage bucket. Idempotent; v1.1 is a fresh setup (needs a project
+                           without sessions). Run in the Supabase SQL editor, or with DATABASE_URL (see §9)
+scripts/test-isolation.ts  `pnpm test:isolation`: temp studios A/B + logins (A, B, platform admin, no studio), checks the
+                           database rules, triggers and every admin route against the other studio, then deletes it all.
+                           Loads server/app.ts through Vite (`ssrLoadModule`, same as dev); refuses without ISOLATION_TEST_PROJECT
 .env / .env.example        All env: VITE_* for the browser build, the rest for the API (dev reads .env via loadEnv)
 
 src/main.tsx               Entry: RouterProvider
@@ -224,8 +235,13 @@ public/sample-frames/      Sample frames (SVG, transparent holes), listed in SAM
 ## 5. Data model (Supabase)
 
 ```
-sessions  id uuid PK, slug text UNIQUE, name text, created_at, expires_at (default now()+10d), purged_at nullable
-templates id uuid PK, kind 'photo'|'flipbook', name, width int, height int, overlay_key text, slots jsonb [{x,y,w,h}], created_at
+studios       id uuid PK, name, logo_key, accent, whatsapp, session_days int (default 10, 1–90), created_at
+studio_logins user_id PK → auth.users ON DELETE CASCADE, studio_id UNIQUE → studios ON DELETE CASCADE,
+              must_change_password bool (default true), created_at        (one login per studio; platform admin has none)
+sessions  id uuid PK, studio_id → studios ON DELETE RESTRICT (default my_studio_id()), slug text UNIQUE, name text,
+          created_at, expires_at (default now()+10d), purged_at nullable
+templates id uuid PK, studio_id → studios ON DELETE CASCADE | null (= Potreka frame, every studio can use it),
+          kind 'photo'|'flipbook', name, width int, height int, overlay_key text, slots jsonb [{x,y,w,h}], created_at
 takes     id uuid PK, session_id → sessions ON DELETE CASCADE, fps numeric (actual pages/s), source_name,
           design_template_id → templates ON DELETE SET NULL, cover jsonb {enabled,title,subtitle} | null,
           video_key text | null (rendered MP4), created_at
@@ -237,10 +253,15 @@ photos    id uuid PK, session_id → sessions ON DELETE CASCADE, kind 'raw'|'fra
 Session state is derived, not stored: **expired** = `purged_at IS NOT NULL OR expires_at <= now()` (`isExpired()`).
 `purged_at` set = files are gone; UI disables extend/upload.
 
-**RLS**: `authenticated` has full access to `sessions` and `templates`, **select only** on `photos` and `takes`
-(takes and their frames are written by the API).
-`anon` has nothing. The API uses the service role. Because "authenticated == staff", **public sign-ups must be
-disabled** in Supabase; `ADMIN_EMAILS` is an extra allowlist enforced by the API only (not by RLS).
+**Access (v1.1)**: table rights are revoked from `anon`/`authenticated`, then `authenticated` gets `select` on all six
+tables plus `insert (slug, name, expires_at)` and `update (name, expires_at)` on `sessions` (so a login can't set
+`studio_id` or `purged_at`, or delete a session and leave its files behind). Policies narrow reads to the login's studio:
+`studios`/`sessions` by id, `studio_logins` by `auth.uid()`, `templates` = own + Potreka (and nothing for a login without
+a studio), `photos`/`takes` through their session. The platform admin and stray logins see nothing. Everything else is
+written by the API (service role) after the router's ownership check. **Public sign-ups must stay off**: logins are
+created with their `studio_logins` row (by the platform admin; phase 4 adds the screens).
+Triggers: `keep_session_studio` (studio_id can't change), `check_frame_studio` on photos/takes (frame must be Potreka or
+the session's studio).
 
 Schema changes: edit `supabase/schema.sql` keeping it **idempotent** (`if not exists`, `drop policy if exists`),
 update types in `src/lib/shared.ts`, and note in both docs that the SQL must be re-run.
@@ -278,14 +299,18 @@ An older schema had `photos.r2_key`; `schema.sql` renames it to `storage_key` if
 | DELETE | `/api/admin/sessions/:id` | staff | Session folders + row (photos cascade) |
 | POST | `/api/admin/templates` | staff | multipart `overlay` (image/png), `name`, `width`, `height`, `slots` (JSON, 1–20) |
 | DELETE | `/api/admin/templates/:id` | staff | Overlay file + row (framed photos keep, `template_id` → null) |
-| POST | `/api/admin/purge` | staff | Run cleanup now → `{purged}` |
+| POST | `/api/admin/purge` | platform | Run cleanup now (all studios) → `{purged}` |
 | GET | `/api/cron/purge` | `Authorization: Bearer $CRON_SECRET` | Vercel Cron entry → `{purged}`; 401 if the secret is missing or wrong |
 
 Conventions:
-- Routes are a table of `[method, regex, admin, handler]`. Add new routes there; IDs match `([0-9a-f-]{36})`.
+- Routes are a table of `[method, regex, access, handler, owns?]`. Add new routes there; IDs match `([0-9a-f-]{36})`.
+  `access`: `public`, `studio` (a studio login; handler gets `studioId` and `asUser`) or `platform`
+  (`PLATFORM_ADMIN_EMAILS`). A studio route that takes an id in the path **must** set `owns` (`sessions` | `takes` |
+  `photos` | `templates`): the router checks it with the login's token, 404 otherwise. Ids in the body (frames) are
+  checked with `checkFrame(asUser, …)`: own or Potreka, right kind. Potreka frames can't be deleted (403).
 - Throw `new HttpError(status, message)` for expected errors; anything else → 500 with the message. Responses are JSON `{error}`.
-- "staff" = valid Supabase access token in `Authorization: Bearer …` (checked with `auth.getUser`) and, if
-  `ADMIN_EMAILS` is set, email in that list.
+- "staff" in the table = a **studio login**: valid Supabase access token in `Authorization: Bearer …` (`auth.getUser`)
+  with a `studio_logins` row (403 "not linked to a studio" otherwise; the platform admin gets 403 on studio routes too).
 - Every `/api` route except `/api/health` returns 503 with a clear message if Supabase env is missing/placeholder.
 - When writing files + DB together, remove the uploaded files if anything fails (see `uploadPhoto`, `createTemplate`).
 - Storage: handlers get `store: Storage` (from `createStorage(env, sb, STORAGE_BUCKET)`) next to `sb`; all file access goes
@@ -381,7 +406,7 @@ Extend: `max(now, expires_at) + 30 days`. Rename via `window.prompt`. Delete via
 
 ## 8. Conventions
 
-- **pnpm only.** Scripts: `pnpm dev | build | typecheck | lint | preview`. Deploys happen by pushing to `main` (Vercel Git integration).
+- **pnpm only.** Scripts: `pnpm dev | build | typecheck | lint | preview | test:isolation`. Deploys happen by pushing to `main` (Vercel Git integration).
   Adding deps: `pnpm add` / `pnpm add -D`. If a new dep needs a build script, approve it with
   `pnpm approve-builds <pkg> -y` (writes `allowBuilds` in `pnpm-workspace.yaml`).
 - **React Compiler is on**: don't add `useMemo`/`useCallback`/`memo` for performance. Plain `useState` + `useEffect`
@@ -423,7 +448,10 @@ Variables (`VITE_*` are read at **build** time, so changing them needs a redeplo
 | --- | --- | --- |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | browser | URL `https://ggdwsnufmpcrcmdcpegz.supabase.co`. Key = **publishable** key `sb_publishable_…` (Settings → API Keys). Placeholders (`YOUR-PROJECT`, `your-…`) are treated as "not configured" → `SetupNotice` |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | API | Key = **secret** key `sb_secret_…` (Settings → API Keys). **Never** prefix with `VITE_` |
-| `ADMIN_EMAILS` | API | Optional comma-separated allowlist |
+| `PLATFORM_ADMIN_EMAILS` | API | Comma-separated platform admin logins (Potreka staff, no studio). Replaces v1.0's `ADMIN_EMAILS` |
+| `VITE_SUPABASE_ANON_KEY` | API too | The API also uses the publishable key, with a login's token, so RLS applies to its ownership checks (503 if missing) |
+| `DATABASE_URL` | scripts only | Postgres **session pooler** string of the *test-marked* project (`aws-1-ap-northeast-1.pooler.supabase.com`, user `postgres.<ref>`; the direct `db.<ref>` host is IPv6-only and doesn't resolve here). Runs `schema.sql` from the Mac. **Never on Vercel, never `VITE_`** |
+| `ISOLATION_TEST_PROJECT` | scripts only | Project ref of a test project; `pnpm test:isolation` refuses unless it matches `SUPABASE_URL`. Never on Vercel |
 | `CRON_SECRET` | API | Random 16+ letters/digits. Vercel Cron sends `Authorization: Bearer <it>`; without it `/api/cron/purge` always returns 401 |
 | `PURGE_GRACE_DAYS` | API | Optional, default 3 |
 | `STORAGE_PROVIDER` | API | `r2` or `supabase` (default). Switch to `r2` only after `pnpm migrate:r2` |
@@ -452,6 +480,10 @@ Always run before saying a change is done:
 ```bash
 pnpm typecheck && pnpm lint && pnpm build
 ```
+After any change to `schema.sql`, `server/app.ts` routes or auth: `pnpm test:isolation` (test project only, ~1 min).
+Phase 1 browser check (2026-12-28, 14 checks at 390 px): log in as each demo studio through the form, own sessions only,
+photos load, new session lands in the login's studio, B can't open A's session by URL, a login without a studio gets the
+notice. Demo logins of the test project are in `.demo-logins.local` (git-ignored).
 Smoke test the API: `pnpm dev`, then `curl localhost:<port>/api/health` (`{"ok":true}`, or 503 "Missing env" without keys),
 `/api/nope` (404 JSON), `/api/cron/purge` without the secret (401). `/s/anything` must return the SPA HTML.
 

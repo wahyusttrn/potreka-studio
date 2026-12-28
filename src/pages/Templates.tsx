@@ -74,9 +74,11 @@ export function Templates() {
                             {t.width}×{t.height}px{t.kind === 'photo' ? ` · ${t.slots.length} photos` : ''}
                           </p>
                         </div>
-                        <button type="button" onClick={() => remove(t)} className="text-xs text-red-700 hover:underline">
-                          Delete
-                        </button>
+                        {t.studio_id && (
+                          <button type="button" onClick={() => remove(t)} className="text-xs text-red-700 hover:underline">
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

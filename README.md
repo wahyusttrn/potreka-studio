@@ -36,8 +36,9 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
    - SQL Editor → run `supabase/schema.sql` (creates tables, access rules **and** the storage bucket; safe to re-run).
      **Re-run it whenever it changes** (e.g. after pulling the flipbook update, which added the `takes` table).
    - Authentication → Sign In / Providers → **turn off "Allow new users to sign up"**.
-     Any logged-in user is treated as staff, so this matters.
-   - Authentication → Users → **Add user** (email + password) for each staff member.
+     Logins are made together with their studio, so this matters.
+   - Each studio needs a `studios` row and one login linked to it in `studio_logins` (the platform admin screens for this
+     come in v1.1 phase 4; until then, with the service key). A login without a studio sees a "No studio" notice.
 3. **Env**: fill in `.env` (copy of `.env.example`). One file serves both the browser build and the API in dev.
    Use the new `sb_publishable_…` / `sb_secret_…` keys, not the legacy anon/service_role JWTs (retired in 2027):
 
@@ -47,7 +48,7 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
    | `VITE_SUPABASE_ANON_KEY` | Settings → **API Keys** → Publishable key (`sb_publishable_…`) | browser |
    | `SUPABASE_URL` | same URL again | API |
    | `SUPABASE_SERVICE_ROLE_KEY` | Settings → **API Keys** → Secret keys (`sb_secret_…`, click the eye to reveal) | API only, never exposed |
-   | `ADMIN_EMAILS` | optional, comma-separated staff allowlist | API |
+   | `PLATFORM_ADMIN_EMAILS` | comma-separated Potreka staff logins (no studio; may run the cleanup) | API |
    | `CRON_SECRET` | any random 16+ letters/digits; only needed on Vercel | API (daily cleanup) |
    | `PURGE_GRACE_DAYS` | optional, days after expiry before files are deleted (default 3) | API |
    | `STORAGE_PROVIDER` | `r2` or `supabase` (default `supabase`) | API |
@@ -62,6 +63,9 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
 points at the new Supabase project `potreka` and R2 bucket `potreka`, filled with made-up data only. The live keys (current
 project, `flipbook-photos`) are kept in `.env.live.local`. Anything run with `.env` (`pnpm dev`, `pnpm migrate:r2`) therefore
 works on the new project, not on the live site.
+Two extra keys exist only in that local `.env`, never on Vercel: `ISOLATION_TEST_PROJECT` (marks the project as a test
+project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.sql` from the Mac). Demo logins:
+`.demo-logins.local`.
 
 ## Scripts
 
@@ -70,6 +74,7 @@ works on the new project, not on the live site.
 | `pnpm dev` | Vite dev server, including `/api/*` |
 | `pnpm build` | Typecheck everything, then build the SPA into `dist/` |
 | `pnpm typecheck` | `tsc -b` over app, API and Vite config |
+| `pnpm test:isolation` | Prove studios can't see each other's data (database + every admin route). Test projects only: needs `ISOLATION_TEST_PROJECT` in `.env`; makes and deletes its own studios and logins |
 | `pnpm migrate:r2` | Copy all files in use from Supabase Storage to R2 (skips what's already there; `--check` = report only) |
 | `pnpm lint` | oxlint |
 | `pnpm preview` | Serve the production build locally (static only, no `/api`) |
