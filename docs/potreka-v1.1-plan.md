@@ -552,6 +552,11 @@ going back only means pointing the app at the current project again.
   files in the old bucket, but only after one more `--check` shows the new bucket has them all. The old project and the old bucket
   become the test pair: Preview on Vercel and local `.env` point at them.
 - **Only then add studio #2.**
+- **Done 2026-12-30: moved to Singapore.** The launch project `potreka` was in Tokyo, while the Vercel function runs in Singapore
+  (`sin1`), so every request paid several Singapore↔Tokyo round trips. The database was copied whole (logins, all tables, same
+  ids) to a new project in Singapore, also named `potreka`, and checked table by table; Production and Preview on Vercel were switched,
+  together with `VITE_PUBLIC_URL=https://studio.potreka.com`. Files stayed in the `potreka` bucket. The Tokyo project was deleted
+  the same day (so no Vercel rollback to deploys from before the switch). A test project still has to be set up.
 
 ### Going back
 | When | Going back to v1.0.0 |

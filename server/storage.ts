@@ -4,7 +4,7 @@
 // Picked by STORAGE_PROVIDER (explicit, so a missing R2 key fails loudly instead of quietly
 // reading from the other store, where none of the photos are).
 // Both stores are private: files only ever leave through the API, which checks expiry.
-// Imports npm packages only, so Node can run it directly (scripts/migrate-to-r2.ts uses it).
+// Imports npm packages only, so Node can run it directly (scripts/copy-to-potreka.ts uses it).
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { AwsClient } from 'aws4fetch'
