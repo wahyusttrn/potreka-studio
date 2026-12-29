@@ -89,6 +89,11 @@ API = handleApi() in server/app.ts
  ├─ dev:  server/storage.ts          Storage interface (put, remove, list(prefix), get(key, range) → Response|null) + r2Storage
                            and supabaseStorage, createStorage(env), storageConfigError. Imports npm packages only,
                            so Node can run it directly (the migration script does)
+scripts/copy-to-potreka.ts `pnpm copy:potreka --from <env> --to <env> --studio <id> [--check]`: moves one studio's sessions,
+                           takes, photos and own frames between v1.0 and v1.1 projects + buckets, keeping ids and file names.
+                           Only columns both sides have (read from each project's REST schema); `--studio` = the target studio
+                           (v1.0 → v1.1) or the source studio (the way back). Upserts by id, skips files already there, never
+                           deletes; ends by comparing every row and every file size (exit 1 on any difference)
 scripts/migrate-to-r2.ts   `pnpm migrate:r2 [--check]`: copy every file the DB points at from Supabase to R2, skipping
                            what R2 already has (re-runnable); never deletes
 server/devApi.ts (Vite middleware) → ssrLoadModule('/server/app.ts') → handleApi, env from .env
@@ -667,7 +672,12 @@ pnpm typecheck && pnpm lint && pnpm build
 After any change to `schema.sql`, `server/app.ts` routes or auth: `pnpm test:isolation` (test project only, ~1 min).
 Phase 1 browser check (2026-12-28, 14 checks at 390 px): log in as each demo studio through the form, own sessions only,
 photos load, new session lands in the login's studio, B can't open A's session by URL, a login without a studio gets the
-notice. Demo logins of the test project are in `.demo-logins.local` (git-ignored).
+notice. Demo logins of the test project are in `.demo-logins.local` (git-ignored). Since the launch rehearsals (2026-12-29)
+the project holds only the made-up "Studio Satu (gladi)", its login and the platform admin; demo studios A and B are gone.
+Launch rehearsals (2026-12-29, twice): reset the new project (keeps the Potreka frames), `schema.sql`, studio #1, then
+`pnpm copy:potreka` from live: 18 sessions, 299 photo rows, 598 files / 79.5 MB in ~80 s, `--check` clean; all 18 galleries
+answer the same on the live site and on a dev server on the new project, 125/125 photos byte-identical, old `/s/<slug>` links
+work, studio #1's login must choose a password, the platform admin sees its 18 sessions. The real data was wiped again after.
 Phase 2 browser check (2026-12-28, 14 checks at 390 px, dev server with `--mode` + a temp `.env.<mode>.local` holding
 VITE_PUBLIC_URL): header name per studio, frames split with Delete only on own, own frame chosen first in the composer,
 grouped design select, link uses VITE_PUBLIC_URL, a blob URL stops loading after logout, B doesn't see A's frames.

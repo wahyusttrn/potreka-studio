@@ -10,6 +10,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "migrate:r2": "node --env-file=.env scripts/migrate-to-r2.ts",
+    "copy:potreka": "node scripts/copy-to-potreka.ts",
     "test:plans": "node scripts/test-plans.ts",
     "test:isolation": "node --env-file=.env scripts/test-isolation.ts"
   },

@@ -505,10 +505,11 @@ Done 2026-12-28: 14/14 browser checks at 390 px.
 **Result:** a studio can be tried, paid for, paused, resumed and closed, all without touching the database.
 
 ### Phase 6 · Launch (medium, see 8)
-- [ ] `scripts/copy-to-potreka.ts` (`pnpm copy:potreka [--check]`): copies sessions, photos, flipbooks and frames from the current
+- [x] `scripts/copy-to-potreka.ts` (`pnpm copy:potreka [--check]`): copies sessions, photos, flipbooks and frames from the current
       project into the new one, **keeping every ID**, and every file from the current bucket into the new one **under the same
       name**, so QR links and stored file names keep working. Safe to run twice (skips what's already there); never deletes.
-- [ ] Rehearse the move twice, then launch.
+- [x] Rehearse the move twice (2026-12-29: both clean; real data wiped again after).
+- [ ] Launch.
 
 ### Before the first paying studio (not before launch)
 - [ ] Move hosting to a plan that allows commercial use.

@@ -83,6 +83,7 @@ project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.
 | `pnpm typecheck` | `tsc -b` over app, API and Vite config |
 | `pnpm test:plans` | The plan rules (account status from dates, limits, deals, prices, payment periods; 34 checks, no network) |
 | `pnpm test:isolation` | Prove studios can't see each other's data and the plans are enforced (database, every admin route, studio settings, platform admin, passwords, plan statuses and limits; 194 checks). Test projects only: needs `ISOLATION_TEST_PROJECT` in `.env`; makes and deletes its own studios and logins |
+| `pnpm copy:potreka` | Move one studio's data between the v1.0 and v1.1 projects and buckets, keeping ids and file names (`--from <env file> --to <env file> --studio <id>`; `--check` = report only; never deletes) |
 | `pnpm migrate:r2` | Copy all files in use from Supabase Storage to R2 (skips what's already there; `--check` = report only) |
 | `pnpm lint` | oxlint |
 | `pnpm preview` | Serve the production build locally (static only, no `/api`) |
