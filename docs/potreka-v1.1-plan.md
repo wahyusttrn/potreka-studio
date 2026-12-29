@@ -97,7 +97,7 @@ searching through every screen. The sketches below show the Indonesian wording.
 FigCraft; the file lives outside the repo in `ArtCraft/Agents/FigCraft/Potreka/Potreka-Brand.figcraft`). Logo: three fanned
 pages (ink, cobalt, tomato) + the lowercase wordmark "potreka". Colours: cobalt `#2140B8` for actions, tomato `#E4472B` for
 shapes only, ink `#151515`, paper `#F6F6F3`. Fonts: Bricolage Grotesque (headings) + Figtree (text). One tilted page behind
-the main card of a screen. Tagline: "Balik halamannya, gambarnya bergerak." Domain: **potreka.id** (approved, being bought).
+the main card of a screen. Tagline: "Balik halamannya, gambarnya bergerak." Domain: **potreka.com** (Wahyu is buying it; corrected from potreka.id on 2026-12-29).
 The same brand guide covers the public site and social posts (also in the FigCraft file).
 
 ### Screen map
@@ -454,7 +454,7 @@ Each phase ends with something to look at and approve. Sizes are relative.
   (platform admin `platform@example.com` added 2026-12-29; logins in `.demo-logins.local`)
 - [x] Tag today's live version `v1.0.0` (commit `e0131ec`).
 - [ ] **Wahyu, before "Potreka" appears in any post:** check PDKI (classes 9, 41, 42), then take `@potreka` on Instagram and TikTok
-      and register `potreka.id` and `potreka.com`.
+      and register `potreka.com`.
 - [x] Rename the GitHub repo to `potreka-studio` (done 2026-12-28, github.com/wahyusttrn/potreka-studio) and `package.json` to
       `potreka-studio`, version `1.1.0`. The Vercel project keeps its name, so the live address doesn't change.
 
