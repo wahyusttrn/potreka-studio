@@ -7,6 +7,8 @@ import { openVideo, planFrames, type ExtractedFrame, type VideoReader } from '..
 import { DesignOptions } from './DesignOptions'
 import { FlipbookPlayer } from './FlipbookPlayer'
 import { Button, ErrorText, Spinner } from './ui'
+import { t } from '../lib/text'
+import { fieldSm } from './styles'
 
 type Mode = 'auto' | 'pick'
 type Phase = 'loading' | 'ready' | 'extracting' | 'review' | 'uploading' | 'video'
@@ -33,8 +35,7 @@ function writePref(key: string, value: string) {
   }
 }
 
-const ordinal = (n: number) => (n === 1 ? 'every frame' : `every ${n}${n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'} frame`)
-const secs = (n: number) => `${n.toFixed(1)} s`
+const secs = (n: number) => `${n.toFixed(1).replace('.', ',')} ${t.importer.seconds}`
 
 /**
  * Video take → flipbook pages, on this computer. Only the chosen frames are uploaded;
@@ -189,7 +190,7 @@ export function VideoImporter({
               }),
             )
           } catch (e) {
-            errors.push(`Page ${order + 1}: ${e instanceof Error ? e.message : 'failed'}`)
+            errors.push(t.importer.pageFailed(order + 1, e instanceof Error ? e.message : t.uploader.failed))
           }
           setProgress({ done: ++done, total: list.length })
         }
@@ -221,7 +222,7 @@ export function VideoImporter({
         onTakeChange(await adminApi.uploadTakeVideo(take.id, video))
         onClose()
       } catch (e) {
-        setNote(`Pages are saved, but the video couldn't be made: ${e instanceof Error ? e.message : e}. Use "Make video" on the take.`)
+        setNote(t.importer.videoFailed(e instanceof Error ? e.message : String(e)))
         setPhase('review')
       }
     } catch (e) {
@@ -231,30 +232,28 @@ export function VideoImporter({
   }
 
   function setFromPreview(which: 'start' | 'end') {
-    const t = preview.current?.currentTime ?? 0
-    if (which === 'start') setStart(Math.min(t, end))
-    else setEnd(Math.max(t, start))
+    const time = preview.current?.currentTime ?? 0
+    if (which === 'start') setStart(Math.min(time, end))
+    else setEnd(Math.max(time, start))
   }
 
   const busy = phase === 'extracting' || phase === 'uploading' || phase === 'video' || phase === 'loading'
   const chosen = frames.filter((_, i) => selected[i])
 
   return (
-    <div className="space-y-4 rounded-2xl bg-stone-50 p-4 ring-1 ring-stone-200">
+    <div className="space-y-5 border-t-4 border-cobalt pt-5">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <p className="font-medium">Video → flipbook pages</p>
-          <p className="truncate text-sm text-stone-500">
-            {file.name}. Frames are picked on this computer; the video itself isn't uploaded.
-          </p>
+          <p className="font-display text-xl font-bold">{t.importer.title}</p>
+          <p className="truncate text-sm text-muted">{t.importer.note(file.name)}</p>
         </div>
         {phase === 'extracting' ? (
-          <Button variant="ghost" onClick={() => abort.current?.abort()}>
-            Stop
+          <Button variant="ghost" size="sm" onClick={() => abort.current?.abort()}>
+            {t.importer.stop}
           </Button>
         ) : (
-          <Button variant="ghost" onClick={onClose} disabled={phase === 'uploading' || phase === 'video'}>
-            Close
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={phase === 'uploading' || phase === 'video'}>
+            {t.common.close}
           </Button>
         )}
       </div>
@@ -266,53 +265,53 @@ export function VideoImporter({
           {url ? (
             <video ref={preview} src={url} controls muted playsInline className="max-h-80 w-full rounded-lg bg-black" />
           ) : (
-            <div className="grid aspect-video w-full place-items-center rounded-lg bg-stone-200">
+            <div className="grid aspect-video w-full place-items-center rounded-lg bg-quiet">
               <Spinner />
             </div>
           )}
 
           <div className="space-y-4 text-sm">
             {phase === 'loading' ? (
-              <p className="flex items-center gap-2 text-stone-500">
-                <Spinner className="size-4" /> Reading video…
+              <p className="flex items-center gap-2 text-muted">
+                <Spinner className="size-4" /> {t.importer.reading}
               </p>
             ) : (
               <>
-                <p className="text-stone-600">
-                  {sourceFps ? `${sourceFps} fps` : 'Unknown frame rate (sampling by time)'} · {secs(duration)}
+                <p className="text-muted">
+                  {sourceFps ? t.importer.fps(sourceFps) : t.importer.unknownFps} · {secs(duration)}
                 </p>
 
                 <label className="flex items-center gap-2 sm:gap-3">
-                  <span className="w-24 shrink-0 text-stone-600 sm:w-28">Pages per second</span>
+                  <span className="w-24 shrink-0 font-semibold sm:w-32">{t.importer.rate}</span>
                   <select
                     value={targetFps}
                     onChange={(e) => chooseRate(Number(e.target.value))}
                     disabled={busy}
-                    className="rounded-lg border border-stone-300 bg-white px-2 py-1.5"
+                    className={fieldSm}
                   >
                     {RATE_OPTIONS.map((r) => (
                       <option key={r} value={r}>
                         {r}
-                        {r === DEFAULT_FLIPBOOK_FPS ? ' (recommended)' : ''}
+                        {r === DEFAULT_FLIPBOOK_FPS ? t.importer.recommended : ''}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <div className="space-y-2">
-                  <TrimRow label="Start" value={start} min={0} max={end} disabled={busy} onChange={setStart} onUseCurrent={() => setFromPreview('start')} />
-                  <TrimRow label="End" value={end} min={start} max={duration} disabled={busy} onChange={setEnd} onUseCurrent={() => setFromPreview('end')} />
+                  <TrimRow label={t.importer.start} value={start} min={0} max={end} disabled={busy} onChange={setStart} onUseCurrent={() => setFromPreview('start')} />
+                  <TrimRow label={t.importer.end} value={end} min={start} max={duration} disabled={busy} onChange={setEnd} onUseCurrent={() => setFromPreview('end')} />
                 </div>
 
-                <p className={`rounded-lg px-3 py-2 ${tooMany || pageCount === 0 ? 'bg-amber-50 text-amber-900' : 'bg-white ring-1 ring-stone-200'}`}>
-                  {plan.step ? `${ordinal(plan.step)} → ` : ''}
-                  {Math.round(plan.rate * 100) / 100} pages/s → <b>{pageCount} pages</b>
-                  {tooMany && ` · max ${MAX_TAKE_FRAMES}, so trim the video`}
-                  {pageCount === 0 && ' · nothing selected, so check start/end'}
+                <p className={`rounded-xl px-4 py-3 ${tooMany || pageCount === 0 ? 'bg-warn-tint text-warn' : 'bg-white ring-1 ring-line ring-inset'}`}>
+                  {plan.step ? `${t.importer.every(plan.step)} → ` : ''}
+                  <b>{t.importer.summary(Math.round(plan.rate * 100) / 100, pageCount)}</b>
+                  {tooMany && t.importer.tooMany(MAX_TAKE_FRAMES)}
+                  {pageCount === 0 && t.importer.none}
                 </p>
 
                 <label className="flex items-center gap-2 sm:gap-3">
-                  <span className="w-24 shrink-0 text-stone-600 sm:w-28">Page design</span>
+                  <span className="w-24 shrink-0 font-semibold sm:w-32">{t.importer.design}</span>
                   <select
                     value={designId ?? ''}
                     onChange={(e) => {
@@ -320,9 +319,9 @@ export function VideoImporter({
                       writePref(PREF_DESIGN, e.target.value)
                     }}
                     disabled={busy}
-                    className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5"
+                    className={`${fieldSm} flex-1`}
                   >
-                    <option value="">Plain pages</option>
+                    <option value="">{t.importer.plain}</option>
                     <DesignOptions designs={designs} />
                   </select>
                 </label>
@@ -335,38 +334,39 @@ export function VideoImporter({
                       writePref(PREF_COVER, e.target.checked ? 'on' : 'off')
                     }}
                     disabled={busy}
+                    className="size-4 accent-cobalt"
                   />
-                  Cover page with the session name and date (editable later)
+                  {t.importer.cover}
                 </label>
 
                 <fieldset className="space-y-1.5">
-                  <legend className="mb-1 text-stone-600">After extracting</legend>
+                  <legend className="mb-1 font-semibold">{t.importer.afterExtract}</legend>
                   <label className="flex items-center gap-2">
-                    <input type="radio" checked={mode === 'auto'} onChange={() => chooseMode('auto')} disabled={busy} />
-                    Upload all pages automatically
+                    <input type="radio" checked={mode === 'auto'} onChange={() => chooseMode('auto')} disabled={busy} className="size-4 accent-cobalt" />
+                    {t.importer.auto}
                   </label>
                   <label className="flex items-center gap-2">
-                    <input type="radio" checked={mode === 'pick'} onChange={() => chooseMode('pick')} disabled={busy} />
-                    Let me review and pick pages first
+                    <input type="radio" checked={mode === 'pick'} onChange={() => chooseMode('pick')} disabled={busy} className="size-4 accent-cobalt" />
+                    {t.importer.pick}
                   </label>
                 </fieldset>
 
                 {(phase === 'ready' || phase === 'review') && (
                   <Button onClick={extract} disabled={pageCount === 0 || tooMany}>
-                    {phase === 'review' ? 'Extract again' : mode === 'auto' ? `Extract & upload ${pageCount} pages` : `Extract ${pageCount} pages`}
+                    {phase === 'review' ? t.importer.extractAgain : mode === 'auto' ? t.importer.extractUpload(pageCount) : t.importer.extract(pageCount)}
                   </Button>
                 )}
 
                 {(phase === 'extracting' || phase === 'uploading' || phase === 'video') && (
                   <div className="space-y-1.5">
-                    <p className="flex items-center gap-2 text-stone-600">
+                    <p className="flex items-center gap-2 text-muted">
                       <Spinner className="size-4" />
-                      {phase === 'extracting' ? 'Extracting' : phase === 'uploading' ? 'Uploading' : 'Making video'} {progress.done}/
-                      {progress.total}…
+                      {phase === 'extracting' ? t.importer.extracting : phase === 'uploading' ? t.importer.uploading : t.importer.makingVideo}{' '}
+                      {progress.done}/{progress.total}…
                     </p>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-stone-200">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-line">
                       <div
-                        className="h-full bg-stone-900 transition-all"
+                        className="h-full bg-cobalt transition-all"
                         style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }}
                       />
                     </div>
@@ -378,11 +378,11 @@ export function VideoImporter({
         </div>
       ) : null}
 
-      {note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{note}</p>}
+      {note && <p className="rounded-xl bg-warn-tint px-4 py-3 text-sm text-warn">{note}</p>}
 
       {failed.length > 0 && (
-        <ul className="space-y-1 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
-          <li className="font-medium">Some pages failed to upload. The take was saved without them.</li>
+        <ul className="space-y-1 rounded-xl bg-danger-tint px-4 py-3 text-sm text-danger">
+          <li className="font-semibold">{t.importer.someFailed}</li>
           {failed.map((f) => (
             <li key={f}>{f}</li>
           ))}
@@ -390,19 +390,17 @@ export function VideoImporter({
       )}
 
       {phase === 'review' && frames.length > 0 && failed.length === 0 && !note && (
-        <div className="space-y-3 border-t border-stone-200 pt-4">
+        <div className="space-y-4 border-t border-line pt-5">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="mr-auto text-sm text-stone-600">
-              <b>{chosen.length}</b> of {frames.length} pages selected. Tap a page to leave it out.
-            </p>
-            <Button variant="ghost" onClick={() => setSelected(frames.map(() => true))}>
-              Select all
+            <p className="mr-auto text-sm text-muted">{t.importer.selected(chosen.length, frames.length)}</p>
+            <Button variant="ghost" size="sm" onClick={() => setSelected(frames.map(() => true))}>
+              {t.importer.selectAll}
             </Button>
-            <Button variant="ghost" onClick={() => setSelected(frames.map(() => false))}>
-              Select none
+            <Button variant="ghost" size="sm" onClick={() => setSelected(frames.map(() => false))}>
+              {t.importer.selectNone}
             </Button>
-            <Button onClick={() => upload(chosen)} disabled={chosen.length === 0}>
-              Upload {chosen.length} pages
+            <Button size="sm" onClick={() => upload(chosen)} disabled={chosen.length === 0}>
+              {t.importer.uploadChosen(chosen.length)}
             </Button>
           </div>
           <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
@@ -413,8 +411,8 @@ export function VideoImporter({
                   key={f.index}
                   type="button"
                   onClick={() => setSelected((s) => s.map((v, j) => (j === i ? !v : v)))}
-                  className={`relative overflow-hidden rounded ring-2 ${selected[i] ? 'ring-stone-900' : 'opacity-35 ring-transparent'}`}
-                  title={`Page ${i + 1} · ${f.time.toFixed(2)} s`}
+                  className={`relative overflow-hidden rounded-md ring-2 ${selected[i] ? 'ring-cobalt' : 'opacity-35 ring-transparent'}`}
+                  title={t.importer.pageTitle(i + 1, f.time.toFixed(2))}
                 >
                   <img src={f.thumbUrl} alt="" className="block w-full" draggable={false} />
                   <span className="absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[10px] text-white tabular-nums">
@@ -449,7 +447,7 @@ function TrimRow({
 }) {
   return (
     <div className="flex items-center gap-2 sm:gap-3">
-      <span className="w-24 shrink-0 text-stone-600 sm:w-28">{label}</span>
+      <span className="w-24 shrink-0 font-semibold sm:w-32">{label}</span>
       <input
         type="number"
         step={0.1}
@@ -458,11 +456,11 @@ function TrimRow({
         value={Math.round(value * 10) / 10}
         disabled={disabled}
         onChange={(e) => onChange(Math.min(max, Math.max(min, Number(e.target.value) || 0)))}
-        className="w-16 rounded-lg border border-stone-300 bg-white px-2 py-1.5 tabular-nums sm:w-20"
+        className={`${fieldSm} w-18 tabular-nums sm:w-20`}
       />
-      <span className="text-stone-500">s</span>
-      <button type="button" onClick={onUseCurrent} disabled={disabled} className="py-2 text-xs whitespace-nowrap text-stone-600 underline disabled:opacity-40">
-        use video time
+      <span className="text-muted">{t.importer.seconds}</span>
+      <button type="button" onClick={onUseCurrent} disabled={disabled} className="py-2 text-[13px] font-semibold whitespace-nowrap text-cobalt underline-offset-4 hover:underline disabled:opacity-40">
+        {t.importer.useCurrent}
       </button>
     </div>
   )

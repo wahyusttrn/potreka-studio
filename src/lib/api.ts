@@ -1,6 +1,6 @@
-import { ApiError } from './publicApi'
+import { apiError } from './publicApi'
 import { supabase } from './supabase'
-import type { FlipbookCover, Photo, PhotoKind, PhotoVariant, Slot, Take, Template, TemplateKind } from './shared'
+import type { FlipbookCover, Photo, PhotoKind, PhotoVariant, Slot, Studio, Take, Template, TemplateKind } from './shared'
 
 export { ApiError, publicApi } from './publicApi'
 
@@ -13,7 +13,7 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
   const res = await fetch(path, { ...init, headers })
   if (!res.ok) {
     const body = await res.json().catch(() => null)
-    throw new ApiError(res.status, body?.error ?? `Request failed (${res.status})`)
+    throw apiError(res.status, body)
   }
   const type = res.headers.get('content-type') ?? ''
   return (type.includes('application/json') ? res.json() : res.blob()) as Promise<T>
@@ -81,6 +81,20 @@ export const adminApi = {
   },
   deleteTemplate: (id: string) => request<{ ok: true }>(`/api/admin/templates/${id}`, { method: 'DELETE' }),
   purgeNow: () => request<{ purged: number }>('/api/admin/purge', { method: 'POST' }),
+
+  /** The login's own studio (the server takes the studio from the login) */
+  updateStudio: (patch: Partial<Pick<Studio, 'name' | 'accent' | 'whatsapp' | 'session_days'>>) =>
+    request<Studio>('/api/admin/studio', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(patch),
+    }),
+  setStudioLogo(png: Blob | null) {
+    if (!png) return request<Studio>('/api/admin/studio/logo', { method: 'DELETE' })
+    const form = new FormData()
+    form.set('logo', png, 'logo.png')
+    return request<Studio>('/api/admin/studio/logo', { method: 'PUT', body: form })
+  },
 
   /** Admin photos need the auth header, so they're fetched as blobs (cached until the login changes). */
   photoBlob(id: string, variant: PhotoVariant): Promise<Blob> {

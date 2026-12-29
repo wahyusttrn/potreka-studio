@@ -9,6 +9,6 @@ export function QrCode({ value, size = 220, className = '' }: { value: string; s
   return src ? (
     <img src={src} width={size} height={size} alt={`QR code for ${value}`} className={className} />
   ) : (
-    <div style={{ width: size, height: size }} className={`bg-stone-100 ${className}`} />
+    <div style={{ width: size, height: size }} className={`bg-quiet ${className}`} />
   )
 }

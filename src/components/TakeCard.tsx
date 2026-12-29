@@ -3,13 +3,14 @@ import { adminApi } from '../lib/api'
 import { downloadBlob } from '../lib/download'
 import { defaultCover, loadDesign, renderCover, renderPage } from '../lib/flipbook'
 import type { Paper } from '../lib/flipbookPdf'
-import { formatDateTime } from '../lib/format'
 import { decode, toBlob } from '../lib/image'
 import { prefetch } from '../lib/prefetch'
 import type { FlipbookCover, Photo, Take, Template } from '../lib/shared'
 import { DesignOptions } from './DesignOptions'
 import { FlipbookPlayer } from './FlipbookPlayer'
 import { Button, ErrorText, Spinner } from './ui'
+import { t } from '../lib/text'
+import { fieldSm } from './styles'
 
 const PREVIEW_WIDTH = 480
 const PREF_PAPER = 'flipbook:paper'
@@ -65,6 +66,7 @@ export function TakeCard({
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<unknown>(null)
   const [paper, setPaper] = useState<Paper>(readPaper)
+  const [editing, setEditing] = useState(false)
 
   const design = designs.find((d) => d.id === designId) ?? null
   const dirty = designId !== take.design_template_id || JSON.stringify(cover) !== JSON.stringify(savedCover)
@@ -138,8 +140,15 @@ export function TakeCard({
       setBusy({ what: 'saving', done: 0, total: 0 })
       const updated = await adminApi.updateTake(take.id, { design_template_id: designId, cover })
       onChange(updated)
+      setEditing(false)
       await makeVideo(updated)
     })
+
+  function cancelEdit() {
+    setDesignId(take.design_template_id)
+    setCover(savedCover)
+    setEditing(false)
+  }
 
   const downloadVideo = () =>
     run(async () => downloadBlob(await adminApi.takeVideoBlob(take.id), `${safeName(sessionName)}-flipbook.mp4`))
@@ -153,7 +162,7 @@ export function TakeCard({
         getPage: pageLoader(),
         design: await loadDesign(design),
         cover,
-        title: sessionName || 'Flipbook',
+        title: sessionName || t.flipbook.defaultTitle,
         paper,
         onProgress: (done, total) => setBusy({ what: 'pdf', done, total }),
       })
@@ -186,129 +195,152 @@ export function TakeCard({
   }
 
   const urls = preview?.key === previewKey ? preview.urls : null
-  const busyNames = { video: 'Making video', pdf: 'Making print PDF', gif: 'Making GIF' }
-  const busyLabel = busy && (busy.what === 'saving' ? 'Saving…' : `${busyNames[busy.what]} ${busy.done}/${busy.total}…`)
+  const busyLabel = busy && (busy.what === 'saving' ? t.take.saving : `${t.take.making[busy.what]} ${busy.done}/${busy.total}…`)
 
+  const savedDesign = designs.find((d) => d.id === take.design_template_id)
+  const showEditor = editing || dirty
+
+  // Layout from the approved mockup (Session detail · desktop, take card)
   return (
-    <div className="min-w-0 space-y-3 rounded-xl bg-stone-50 p-3 ring-1 ring-stone-200">
-      {urls ? (
-        <FlipbookPlayer frames={urls} fps={take.fps} />
-      ) : (
-        <div className="grid aspect-video place-items-center rounded-lg bg-stone-200">
-          <Spinner />
+    <div className="min-w-0 rounded-xl bg-white p-4 ring-1 ring-line ring-inset sm:p-6">
+      <div className="flex flex-col gap-6 md:flex-row md:gap-11">
+        <div className="w-full shrink-0 pr-4 md:w-[300px] md:pr-0">
+          {urls ? (
+            <FlipbookPlayer
+              frames={urls}
+              fps={take.fps}
+              behind={<div className="absolute inset-0 translate-x-3 rotate-3 rounded-lg bg-tomato-gradient" aria-hidden="true" />}
+            />
+          ) : (
+            <div className="grid aspect-video place-items-center rounded-lg bg-quiet">
+              <Spinner />
+            </div>
+          )}
         </div>
-      )}
 
-      <div className="text-sm">
-        <p className="font-medium">
-          {frames.length} pages · {Math.round(take.fps * 100) / 100} per second
-        </p>
-        <p className="truncate text-xs text-stone-500">
-          {take.source_name || 'video'} · {formatDateTime(take.created_at)}
-        </p>
-      </div>
-
-      <div className="space-y-2 border-t border-stone-200 pt-3 text-sm">
-        <label className="flex items-center gap-2">
-          <span className="w-16 text-stone-600">Design</span>
-          <select
-            value={designId ?? ''}
-            onChange={(e) => setDesignId(e.target.value || null)}
-            disabled={!!busy}
-            className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5"
-          >
-            <option value="">Plain pages</option>
-            <DesignOptions designs={designs} />
-          </select>
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={cover.enabled}
-            onChange={(e) => setCover({ ...cover, enabled: e.target.checked })}
-            disabled={!!busy}
-          />
-          Cover page
-        </label>
-        {cover.enabled && (
-          <div className="grid gap-2">
-            <input
-              value={cover.title}
-              onChange={(e) => setCover({ ...cover, title: e.target.value })}
-              placeholder="Title (e.g. names)"
-              maxLength={80}
-              disabled={!!busy}
-              className="rounded-lg border border-stone-300 bg-white px-2 py-1.5"
-            />
-            <input
-              value={cover.subtitle}
-              onChange={(e) => setCover({ ...cover, subtitle: e.target.value })}
-              placeholder="Subtitle (e.g. date)"
-              maxLength={80}
-              disabled={!!busy}
-              className="rounded-lg border border-stone-300 bg-white px-2 py-1.5"
-            />
-          </div>
-        )}
-        {dirty && (
-          <Button onClick={save} disabled={!!busy} className="w-full">
-            Save design & remake video
-          </Button>
-        )}
-      </div>
-
-      <ErrorText error={error} />
-
-      {busy ? (
-        <p className="flex items-center gap-2 text-sm text-stone-600">
-          <Spinner className="size-4" /> {busyLabel}
-        </p>
-      ) : (
-        !dirty && (
-          <div className="space-y-2 border-t border-stone-200 pt-3">
-            <div className="flex gap-2">
-              {take.video_key ? (
-                <Button variant="secondary" onClick={downloadVideo} className="flex-1">
-                  Download video
-                </Button>
-              ) : (
-                <Button variant="secondary" onClick={() => run(() => makeVideo(take))} className="flex-1">
-                  Make video
-                </Button>
-              )}
-              <Button variant="secondary" onClick={downloadGif} className="flex-1">
-                Download GIF
-              </Button>
-            </div>
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={printPdf} className="flex-1">
-                Print PDF
-              </Button>
-              <select
-                value={paper}
-                onChange={(e) => choosePaper(e.target.value as Paper)}
-                className="rounded-lg border border-stone-300 bg-white px-2 text-sm"
-                aria-label="Paper size"
-              >
-                <option value="a4">A4</option>
-                <option value="letter">Letter</option>
-                <option value="4r">4R</option>
-              </select>
-              <Button variant="danger" onClick={onDelete}>
-                Delete
-              </Button>
-            </div>
-            {paper === '4r' && (
-              <p className="text-xs text-stone-500">
-                4R: 4 pages per photo, edge to edge. Print <b>borderless</b> at 100%, then cut through the middle both ways.
-              </p>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <p className="font-display text-xl leading-6 font-bold">{t.take.pages(frames.length, Math.round(take.fps * 100) / 100)}</p>
+          <p className="mt-2 text-[15px] leading-[18px] text-muted">
+            {t.take.summary(savedDesign?.name ?? null, take.cover?.enabled ? take.cover.title || sessionName : null)}
+            {!showEditor && !busy && (
+              <>
+                {' · '}
+                <button type="button" onClick={() => setEditing(true)} className="font-semibold text-cobalt hover:underline">
+                  {t.take.edit}
+                </button>
+              </>
             )}
-            <p className="text-xs text-stone-500">
-              {take.video_key ? 'Customers see and save this video in their gallery.' : 'No video yet, so the gallery shows a plain preview.'}
+          </p>
+          <p className={`mt-3.5 text-[15px] leading-[18px] font-semibold ${take.video_key ? 'text-cobalt' : 'text-muted'}`}>
+            {take.video_key ? t.take.hasVideo : t.take.noVideo}
+          </p>
+
+          {showEditor && (
+            <div className="mt-5 max-w-md space-y-3 border-t border-line pt-4 text-sm">
+              <label className="flex items-center gap-3">
+                <span className="w-16 shrink-0 font-semibold">{t.take.design}</span>
+                <select
+                  value={designId ?? ''}
+                  onChange={(e) => setDesignId(e.target.value || null)}
+                  disabled={!!busy}
+                  className={`${fieldSm} min-w-0 flex-1`}
+                >
+                  <option value="">{t.take.plain}</option>
+                  <DesignOptions designs={designs} />
+                </select>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={cover.enabled}
+                  onChange={(e) => setCover({ ...cover, enabled: e.target.checked })}
+                  disabled={!!busy}
+                  className="size-4 accent-cobalt"
+                />
+                {t.take.cover}
+              </label>
+              {cover.enabled && (
+                <div className="grid gap-2">
+                  <input
+                    value={cover.title}
+                    onChange={(e) => setCover({ ...cover, title: e.target.value })}
+                    placeholder={t.take.coverTitle}
+                    aria-label={t.take.coverTitle}
+                    maxLength={80}
+                    disabled={!!busy}
+                    className={fieldSm}
+                  />
+                  <input
+                    value={cover.subtitle}
+                    onChange={(e) => setCover({ ...cover, subtitle: e.target.value })}
+                    placeholder={t.take.coverSubtitle}
+                    aria-label={t.take.coverSubtitle}
+                    maxLength={80}
+                    disabled={!!busy}
+                    className={fieldSm}
+                  />
+                </div>
+              )}
+              {!busy && (
+                <div className="flex flex-wrap gap-2">
+                  {dirty && (
+                    <Button size="sm" onClick={save} className="whitespace-normal">
+                      {t.take.saveRemake}
+                    </Button>
+                  )}
+                  <Button variant="ghost" size="sm" onClick={cancelEdit}>
+                    {t.take.cancel}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <ErrorText error={error} />
+
+          {busy ? (
+            <p className="mt-5 flex items-center gap-2 text-sm text-muted">
+              <Spinner className="size-4" /> {busyLabel}
             </p>
-          </div>
-        )
-      )}
+          ) : (
+            !showEditor && (
+              <div className="mt-6 md:mt-auto md:pt-6">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex gap-2">
+                    <Button onClick={printPdf}>{t.take.printPdf}</Button>
+                    <select
+                      value={paper}
+                      onChange={(e) => choosePaper(e.target.value as Paper)}
+                      className={`${fieldSm.replace('h-10', 'h-12')} text-base`}
+                      aria-label={t.take.paper}
+                    >
+                      <option value="a4">A4</option>
+                      <option value="letter">Letter</option>
+                      <option value="4r">4R</option>
+                    </select>
+                  </div>
+                  {take.video_key ? (
+                    <Button variant="secondary" onClick={downloadVideo}>
+                      {t.take.downloadVideo}
+                    </Button>
+                  ) : (
+                    <Button variant="secondary" onClick={() => run(() => makeVideo(take))}>
+                      {t.take.makeVideo}
+                    </Button>
+                  )}
+                  <Button variant="secondary" onClick={downloadGif}>
+                    {t.take.downloadGif}
+                  </Button>
+                  <Button variant="danger" onClick={onDelete} className="sm:ml-auto">
+                    {t.common.delete}
+                  </Button>
+                </div>
+                {paper === '4r' && <p className="mt-3 text-[13px] leading-[18px] text-muted">{t.take.hint4r}</p>}
+              </div>
+            )
+          )}
+        </div>
+      </div>
     </div>
   )
 }

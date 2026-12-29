@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Spinner } from './ui'
+import { t } from '../lib/text'
 
 /**
  * Plays flipbook pages as an animation (a digital preview of the printed flipbook).
@@ -10,11 +11,14 @@ export function FlipbookPlayer({
   fps,
   className = '',
   dark = false,
+  behind,
 }: {
   frames: string[]
   fps: number
   className?: string
   dark?: boolean
+  /** Drawn behind the pages only (not the slider), e.g. the tilted page from the mockups */
+  behind?: ReactNode
 }) {
   const [page, setPage] = useState(0)
   const [playing, setPlaying] = useState(true)
@@ -49,28 +53,31 @@ export function FlipbookPlayer({
 
   if (frames.length === 0) return null
   const current = page % frames.length
-  const muted = dark ? 'text-white/60' : 'text-stone-500'
+  const muted = dark ? 'text-white/70' : 'text-muted'
 
   return (
     <div className={className}>
-      <button
-        type="button"
-        onClick={() => setPlaying((p) => !p)}
-        className="relative block w-full overflow-hidden rounded-lg bg-stone-200"
-        aria-label={playing ? 'Pause flipbook' : 'Play flipbook'}
-      >
-        <img src={frames[current]} alt={`Page ${current + 1}`} className="block w-full" draggable={false} />
-        {!ready && (
-          <span className="absolute inset-0 grid place-items-center bg-white/40">
-            <Spinner />
-          </span>
-        )}
-        {ready && !playing && (
-          <span className="absolute inset-0 grid place-items-center bg-black/20">
-            <span className="rounded-full bg-white/90 px-4 py-2 text-sm font-medium text-stone-900">▶ Play</span>
-          </span>
-        )}
-      </button>
+      <div className="relative">
+        {behind}
+        <button
+          type="button"
+          onClick={() => setPlaying((p) => !p)}
+          className="relative block w-full overflow-hidden rounded-lg bg-quiet"
+          aria-label={playing ? t.player.pauseLabel : t.player.playLabel}
+        >
+          <img src={frames[current]} alt={t.player.page(current + 1)} className="block w-full" draggable={false} />
+          {!ready && (
+            <span className="absolute inset-0 grid place-items-center bg-white/40">
+              <Spinner />
+            </span>
+          )}
+          {ready && !playing && (
+            <span className="absolute inset-0 grid place-items-center bg-black/20">
+              <span className="rounded-full bg-white px-5 py-2 text-sm font-bold text-ink">{t.player.play}</span>
+            </span>
+          )}
+        </button>
+      </div>
       <div className="mt-2 flex items-center gap-3">
         <input
           type="range"
@@ -81,8 +88,8 @@ export function FlipbookPlayer({
             setPlaying(false)
             setPage(Number(e.target.value))
           }}
-          className="flex-1 accent-stone-900"
-          aria-label="Flip to page"
+          className="flex-1 accent-cobalt"
+          aria-label={t.player.flip}
         />
         <span className={`text-xs tabular-nums ${muted}`}>
           {current + 1}/{frames.length}

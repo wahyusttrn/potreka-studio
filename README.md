@@ -1,9 +1,14 @@
-# Flipbook: self-photo studio prototype
+# Potreka: flipbooks and photo galleries for self-photo studios
 
 Staff create a session, upload the camera photos and/or a **video take**, which is turned into **flipbook pages** in
 the browser (the video is never uploaded), pick a **page design + cover**, and print the flipbook from a ready-made
 **PDF**. They can also put photos into a frame. The customer scans a QR code to watch their flipbook, **save it as a
-video or GIF**, and download the photos. Links expire after 10 days.
+video or GIF**, and download the photos, in a gallery that carries the **studio's own logo and colour**. Links expire
+after 10 days (each studio can change that). Every screen is in **Indonesian** (all text in `src/lib/text.ts`); the look is
+Potreka brand B (cobalt, tomato, Figtree + Bricolage Grotesque, subtle gradients on coloured surfaces; tokens and gradient
+utilities in `src/index.css`). The logo mark on its own (favicon, 404 page, phone header) carries a "p" on its front page.
+The login, session list, session page and gallery screens follow the approved mockups in the brand file (kept outside the
+repo); the session list shows a search box only once a studio has 12 or more sessions.
 
 ```
 Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → server/app.ts)
@@ -75,7 +80,7 @@ project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.
 | `pnpm dev` | Vite dev server, including `/api/*` |
 | `pnpm build` | Typecheck everything, then build the SPA into `dist/` |
 | `pnpm typecheck` | `tsc -b` over app, API and Vite config |
-| `pnpm test:isolation` | Prove studios can't see each other's data (database + every admin route). Test projects only: needs `ISOLATION_TEST_PROJECT` in `.env`; makes and deletes its own studios and logins |
+| `pnpm test:isolation` | Prove studios can't see each other's data (database, every admin route, studio settings; 81 checks). Test projects only: needs `ISOLATION_TEST_PROJECT` in `.env`; makes and deletes its own studios and logins |
 | `pnpm migrate:r2` | Copy all files in use from Supabase Storage to R2 (skips what's already there; `--check` = report only) |
 | `pnpm lint` | oxlint |
 | `pnpm preview` | Serve the production build locally (static only, no `/api`) |
@@ -84,7 +89,7 @@ project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.
 
 1. **Frames**: add a frame PNG/SVG at print size with **transparent photo holes**
    (e.g. 1200×1800 for 4R, 600×1800 for a 2×6 strip). Holes are detected automatically; fine-tune numbers if needed.
-   Three ready-made frames are included as one-click samples (`public/sample-frames/`): **Classic strip** (2×6, 4 photos),
+   Every studio also gets the Potreka frames (sources in `public/sample-frames/`): **Classic strip** (2×6, 4 photos),
    **Film 35mm** (4R, 3 photos) and **Pastel party** (4R, 6 photos).
    **Flipbook page designs** live on the same page (type "Flipbook page design"): 3:2, e.g. 1800×1200 (3×2 in at
    600 DPI), exactly **one** transparent 16:9 hole, left 0.5 in kept free for the staples. Samples: **Flipbook classic**,
@@ -98,20 +103,23 @@ project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.
      file, record in **H.264 (8-bit)** (iPhone: Settings → Camera → Formats → **Most Compatible**).
      The importer also asks for a **page design** and whether to add a **cover** (session name + date); right after
      upload the studio PC renders the customer **video (MP4)** and stores it with the take.
-   - **Flipbook take card**: change the design / cover text → **Save design & remake video**. **Download video**,
-     **Download GIF** (720 px wide, made on the spot, ~5–10 s).
-     **Print PDF** (A4: 10 pages per sheet, Letter: 8, **4R: 4**) → print at **100% / Actual size**, cut on the grey lines,
+   - **Flipbook take card**: change the design / cover text → **Simpan desain dan buat ulang video**. **Unduh video**,
+     **Unduh GIF** (720 px wide, made on the spot, ~5–10 s).
+     **Cetak PDF** (A4: 10 pages per sheet, Letter: 8, **4R: 4**) → print at **100% / Actual size**, cut on the grey lines,
      stack with the cover on top, staple on the left (page numbers sit in the binding margin). 4R (6×4 in photo paper) is
      edge to edge with no margins, so print it **borderless** and cut through the middle both ways.
-   - **Frames**: pick a frame, tap a slot, tap a photo. Tap a filled slot to **drag the photo** inside it and **Zoom**
-     (slider, or the mouse wheel; **Reset** re-centres) → **Save framed photo**.
+   - **Frames**: pick a frame, tap a slot, tap a photo. Tap a filled slot to **drag the photo** inside it and **Perbesar**
+     (slider, or the mouse wheel; **Atur ulang** re-centres) → **Simpan foto berbingkai**.
    - Everything above also works **on a phone** (e.g. uploading a take straight from an iPhone in Safari).
-3. Show the QR ("Show QR to customer") or copy the link. The customer sees their **flipbook video playing** with
-   **Save video** (share sheet → Photos on phones, a download on computers) and **Save GIF** (built on their phone from the
+3. Show the QR ("Tampilkan QR") or copy the link. The customer sees their **flipbook video playing** with
+   **Simpan video** (share sheet → Photos on phones, a download on computers) and **Simpan GIF** (built on their phone from the
    page thumbnails in a few seconds, 600 px, ~2–5 MB, same design and cover), the framed results and all shots, with
-   "Save all to phone" (share sheet) or a .zip on desktop. In the photo viewer, **Save photo** on a phone opens the share
+   "Simpan semua foto" (share sheet) or a .zip on desktop. In the photo viewer, **Simpan foto** on a phone opens the share
    sheet too, so "Save Image" puts it in Photos (computers get a normal download).
-4. Expired links show an "expired" page. **+30 days** extends (e.g. after the customer pays).
+4. Expired links show "Galeri ini sudah ditutup" with a **Chat studio di WhatsApp** button (if the studio set a number).
+   **+30 hari** extends (e.g. after the customer pays).
+5. **Studio** (`/admin/studio`): logo, name, colour, WhatsApp number and how many days new links last, with a live preview
+   of the customer gallery; plus a password change.
    `PURGE_GRACE_DAYS` (default 3) after expiry, the daily cron deletes the files from storage.
 
 ## Deploy (Vercel)

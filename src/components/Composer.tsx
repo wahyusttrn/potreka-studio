@@ -15,6 +15,7 @@ import {
 import { THUMB_MAX_EDGE, type Photo, type Template } from '../lib/shared'
 import { AdminImage } from './AdminImage'
 import { Button, ErrorText, Spinner } from './ui'
+import { t } from '../lib/text'
 
 const PREVIEW_HEIGHT = 560
 
@@ -44,7 +45,7 @@ export function Composer({
   onSaved: (p: Photo) => void
 }) {
   const [templateId, setTemplateId] = useState<string | null>(templates[0]?.id ?? null)
-  const template = templates.find((t) => t.id === templateId) ?? null
+  const template = templates.find((tpl) => tpl.id === templateId) ?? null
   const [assigned, setAssigned] = useState<(string | null)[]>([])
   const [crops, setCrops] = useState<(Crop | undefined)[]>([])
   const [active, setActive] = useState(0)
@@ -205,10 +206,10 @@ export function Composer({
   }
 
   if (templates.length === 0) {
-    return <p className="text-sm text-stone-500">No frames yet. Add one under Frames first.</p>
+    return <p className="text-muted">{t.composer.noFrames}</p>
   }
   if (rawPhotos.length === 0) {
-    return <p className="text-sm text-stone-500">Upload photos first, then pick them for the frame here.</p>
+    return <p className="text-muted">{t.composer.noPhotos}</p>
   }
 
   const filled = slots.filter(Boolean).length
@@ -218,22 +219,22 @@ export function Composer({
     <div className="space-y-4">
       <div className="space-y-2">
         {FRAME_GROUPS.map((g) => {
-          const list = templates.filter((t) => isPotreka(t) === g.potreka)
+          const list = templates.filter((tpl) => isPotreka(tpl) === g.potreka)
           if (!list.length) return null
           return (
             <div key={g.label} className="flex flex-wrap items-center gap-2">
               {/* Only label the groups when the studio has frames of its own */}
-              {templates.some((t) => !isPotreka(t)) && <span className="w-full text-xs text-stone-500">{g.label}</span>}
-              {list.map((t) => (
+              {templates.some((tpl) => !isPotreka(tpl)) && <span className="w-full text-sm font-semibold text-muted">{g.label}</span>}
+              {list.map((tpl) => (
                 <button
-                  key={t.id}
+                  key={tpl.id}
                   type="button"
-                  onClick={() => chooseTemplate(t.id)}
-                  className={`rounded-lg px-3 py-1.5 text-sm ring-1 ${
-                    t.id === templateId ? 'bg-stone-900 text-white ring-stone-900' : 'bg-white ring-stone-300 hover:bg-stone-100'
+                  onClick={() => chooseTemplate(tpl.id)}
+                  className={`min-h-10 rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-inset ${
+                    tpl.id === templateId ? 'bg-cobalt-tint text-cobalt ring-cobalt' : 'bg-white text-ink ring-field hover:bg-hover'
                   }`}
                 >
-                  {t.name} <span className="opacity-60">· {t.slots.length}</span>
+                  {tpl.name} <span className="opacity-70">· {tpl.slots.length}</span>
                 </button>
               ))}
             </div>
@@ -248,12 +249,12 @@ export function Composer({
           <div className="mx-auto max-w-full space-y-2" style={{ width: (PREVIEW_HEIGHT * template.width) / template.height }}>
             <div
               ref={previewRef}
-              className="relative w-full overflow-hidden rounded-lg shadow-md ring-1 ring-stone-200"
+              className="relative w-full overflow-hidden rounded-lg ring-1 ring-line"
               style={{ aspectRatio: `${template.width} / ${template.height}` }}
             >
-              <canvas ref={canvasRef} aria-label="Frame preview" className="absolute inset-0 size-full" />
+              <canvas ref={canvasRef} aria-label={t.composer.preview} className="absolute inset-0 size-full" />
               {!ready && (
-                <div className="absolute inset-0 grid place-items-center bg-stone-100">
+                <div className="absolute inset-0 grid place-items-center bg-quiet">
                   <Spinner />
                 </div>
               )}
@@ -269,9 +270,9 @@ export function Composer({
                     onPointerUp={endDrag}
                     onPointerCancel={endDrag}
                     data-pan={pannable ? i : undefined}
-                    aria-label={`Slot ${i + 1}`}
+                    aria-label={t.composer.slot(i + 1)}
                     className={`absolute grid place-items-center transition-shadow ${
-                      i === active ? 'ring-4 ring-amber-400 ring-inset' : 'hover:ring-2 hover:ring-white/80 hover:ring-inset'
+                      i === active ? 'ring-4 ring-cobalt ring-inset' : 'hover:ring-2 hover:ring-white/80 hover:ring-inset'
                     } ${pannable ? 'cursor-move touch-none' : ''}`}
                     style={{
                       left: `${(s.x / template.width) * 100}%`,
@@ -281,7 +282,7 @@ export function Composer({
                     }}
                   >
                     {!slots[i] && (
-                      <span className="rounded-full bg-stone-900/70 px-2 py-0.5 text-xs font-medium text-white">
+                      <span className="rounded-full bg-ink/75 px-2 py-0.5 text-xs font-bold text-white">
                         {i + 1}
                       </span>
                     )}
@@ -290,8 +291,8 @@ export function Composer({
               })}
             </div>
             {activeFilled && (
-              <div className="flex items-center gap-2 text-sm text-stone-600">
-                <span className="shrink-0">Zoom</span>
+              <div className="flex items-center gap-2 text-sm">
+                <span className="shrink-0 font-semibold">{t.composer.zoom}</span>
                 <input
                   type="range"
                   min={1}
@@ -299,16 +300,12 @@ export function Composer({
                   step={0.01}
                   value={cropOf(active).zoom}
                   onChange={(e) => setCrop(active, { ...cropOf(active), zoom: Number(e.target.value) })}
-                  aria-label={`Zoom slot ${active + 1}`}
-                  className="min-w-0 flex-1 accent-stone-900"
+                  aria-label={t.composer.zoomSlot(active + 1)}
+                  className="min-w-0 flex-1 accent-cobalt"
                 />
-                <button
-                  type="button"
-                  onClick={() => setCrop(active, CENTER_CROP)}
-                  className="shrink-0 rounded px-2 py-1 hover:bg-stone-100"
-                >
-                  Reset
-                </button>
+                <Button variant="ghost" size="sm" onClick={() => setCrop(active, CENTER_CROP)} className="shrink-0">
+                  {t.composer.reset}
+                </Button>
               </div>
             )}
           </div>
@@ -316,18 +313,15 @@ export function Composer({
           {/* Photo picker */}
           <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="mr-auto text-sm text-stone-600">
-                Slot <b>{active + 1}</b> selected, so tap a photo to place it.{' '}
-                {activeFilled
-                  ? 'Drag it in the frame to move it, and use Zoom to enlarge it.'
-                  : filled > 0 && 'Tap a filled slot to move or zoom its photo.'}{' '}
-                {filled}/{slotCount} filled.
+              <p className="mr-auto text-sm text-muted">
+                {t.composer.help(active + 1)} {activeFilled ? t.composer.helpFilled : filled > 0 && t.composer.helpOthers}{' '}
+                {t.composer.filled(filled, slotCount)}
               </p>
-              <Button variant="ghost" onClick={autofill}>
-                Auto-fill
+              <Button variant="ghost" size="sm" onClick={autofill}>
+                {t.composer.autofill}
               </Button>
-              <Button variant="ghost" onClick={clear} disabled={!filled}>
-                Clear
+              <Button variant="ghost" size="sm" onClick={clear} disabled={!filled}>
+                {t.composer.clear}
               </Button>
             </div>
             <div className="grid max-h-[480px] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4 xl:grid-cols-5">
@@ -339,12 +333,12 @@ export function Composer({
                     type="button"
                     onClick={() => assign(p.id)}
                     className={`relative aspect-square overflow-hidden rounded-lg ring-2 ${
-                      at >= 0 ? 'ring-amber-400' : 'ring-transparent hover:ring-stone-400'
+                      at >= 0 ? 'ring-cobalt' : 'ring-transparent hover:ring-field'
                     }`}
                   >
                     <AdminImage id={p.id} className="size-full object-cover" />
                     {at >= 0 && (
-                      <span className="absolute top-1 left-1 rounded-full bg-amber-400 px-1.5 text-xs font-semibold">
+                      <span className="absolute top-1 left-1 rounded-full bg-cobalt px-2 text-xs font-bold text-white">
                         {at + 1}
                       </span>
                     )}
@@ -354,7 +348,7 @@ export function Composer({
             </div>
             <ErrorText error={error} />
             <Button onClick={save} disabled={saving || filled === 0} className="w-full sm:w-auto">
-              {saving ? 'Rendering…' : filled < slotCount ? `Save framed photo (${slotCount - filled} empty)` : 'Save framed photo'}
+              {saving ? t.composer.rendering : filled < slotCount ? t.composer.saveEmpty(slotCount - filled) : t.composer.save}
             </Button>
           </div>
         </div>

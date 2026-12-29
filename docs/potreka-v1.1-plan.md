@@ -93,9 +93,12 @@ redoing v1.1.
 Every screen is in **Indonesian**. All text lives in one file (`src/lib/text.ts`), so English can be added later without
 searching through every screen. The sketches below show the Indonesian wording.
 
-**Proposed Potreka direction:** photo-paper white, near-black ink, and one accent, *safelight red* (the lamp in a darkroom,
-around `#D6361F`), used only for the main action and the logo. Logo idea: a **P** whose corner lifts like a flipbook page.
-Colours, fonts and logo are a proposal: they get mocked up and approved before any screen is restyled (phase 3).
+**Potreka look: brand B "Lembar demi Lembar"** (chosen and approved 2026-12-28, out of three directions mocked up in
+FigCraft; the file lives outside the repo in `ArtCraft/Agents/FigCraft/Potreka/Potreka-Brand.figcraft`). Logo: three fanned
+pages (ink, cobalt, tomato) + the lowercase wordmark "potreka". Colours: cobalt `#2140B8` for actions, tomato `#E4472B` for
+shapes only, ink `#151515`, paper `#F6F6F3`. Fonts: Bricolage Grotesque (headings) + Figtree (text). One tilted page behind
+the main card of a screen. Tagline: "Balik halamannya, gambarnya bergerak." Domain: **potreka.id** (approved, being bought).
+The same brand guide covers the public site and social posts (also in the FigCraft file).
 
 ### Screen map
 
@@ -479,9 +482,12 @@ bites), 14/14 browser checks at 390 px. Demo data: Studio Contoh A (3 sessions) 
 Done 2026-12-28: 14/14 browser checks at 390 px.
 
 ### Phase 3 · Look and studio branding (medium)
-- [ ] Mockups of login, sessions and gallery. **Approval before building.**
-- [ ] Potreka look on studio screens, studio settings with live preview, branded gallery.
-- [ ] All text in Indonesian, in `src/lib/text.ts`.
+- [x] Mockups of login, sessions and gallery. **Approval before building.** (brand guide, app screens, site and social
+      templates in FigCraft; app screens approved 2026-12-28)
+- [x] Potreka look on studio screens, studio settings with live preview, branded gallery. (2026-12-28: `/admin/studio`
+      saves through `PATCH /api/admin/studio`; logo at `studios/{id}/logo-{version}.png`; gallery uses the studio's logo,
+      colour and WhatsApp; isolation test 81 checks; browser check 32 checks at 390 px; impeccable 0 findings on 8 pages)
+- [x] All text in Indonesian, in `src/lib/text.ts`.
 
 ### Phase 4 · Platform admin: studios and logins (medium)
 - [ ] Platform pages: list of studios, one studio, create a studio with its login and temporary password, usage.

@@ -1,6 +1,7 @@
 // Frames (templates) come in two groups: the studio's own and Potreka frames (studio_id null),
 // which every studio can use and none can change. The database only returns those two groups.
 import type { Template } from './shared'
+import { t } from './text'
 
 export const isPotreka = (t: Template) => t.studio_id === null
 
@@ -10,6 +11,6 @@ export function ownFirst(list: Template[]): Template[] {
 }
 
 export const FRAME_GROUPS = [
-  { potreka: false, label: 'Your frames', designLabel: 'Your designs' },
-  { potreka: true, label: 'Potreka frames', designLabel: 'Potreka designs' },
+  { potreka: false, label: t.frames.yours, designLabel: t.frames.yourDesigns },
+  { potreka: true, label: t.frames.potreka, designLabel: t.frames.potrekaDesigns },
 ] as const

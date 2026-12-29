@@ -24,6 +24,10 @@
 //          DELETE /api/admin/sessions/:id
 //          POST   /api/admin/templates             (multipart: overlay, name, width, height, slots)
 //          DELETE /api/admin/templates/:id
+//          PATCH  /api/admin/studio                (JSON: name?, accent?, whatsapp?, session_days?) → studio row
+//          PUT    /api/admin/studio/logo           (multipart: logo = PNG made in the browser) → studio row
+//          DELETE /api/admin/studio/logo           → studio row
+// Public:  GET    /api/public/studios/:id/logo
 //          POST   /api/admin/purge                 (run the cleanup now; platform admin only)
 // Cron:    GET    /api/cron/purge                  (Authorization: Bearer $CRON_SECRET, sent by Vercel Cron)
 
@@ -32,11 +36,17 @@ import {
   MAX_TAKE_FRAMES,
   MAX_UPLOAD_BYTES,
   isExpired,
+  isHexColor,
+  normalizeWhatsapp,
+  PURGE_GRACE_DAYS,
+  SESSION_DAYS_RANGE,
   STORAGE_BUCKET,
+  studioLogoUrl,
   storageKeys,
   type FlipbookCover,
   type PhotoKind,
   type PublicSession,
+  type PublicStudio,
   type PublicTake,
   type Slot,
   type TemplateKind,
@@ -173,17 +183,27 @@ function safeFilename(s: string) {
 
 // ── Handlers ──────────────────────────────────────────────────────────────
 
+type StudioLook = { id: string; name: string; logo_key: string | null; accent: string | null; whatsapp: string | null }
+
+const publicStudio = (st: StudioLook): PublicStudio => ({
+  name: st.name,
+  accent: st.accent,
+  whatsapp: st.whatsapp,
+  logo: studioLogoUrl(st.id, st.logo_key),
+})
+
 async function getPublicSession(sb: SupabaseClient, slug: string): Promise<Response> {
   const { data: s, error } = await sb
     .from('sessions')
-    .select('id, name, expires_at, purged_at')
+    .select('id, name, expires_at, purged_at, studio:studios!inner(id, name, logo_key, accent, whatsapp)')
     .eq('slug', slug)
     .maybeSingle()
   if (error) throw error
   if (!s) throw new HttpError(404, 'Session not found')
+  const studio = publicStudio(s.studio as unknown as StudioLook)
 
   if (isExpired(s)) {
-    return json({ status: 'expired', name: s.name, expires_at: s.expires_at } satisfies PublicSession)
+    return json({ status: 'expired', name: s.name, expires_at: s.expires_at, studio } satisfies PublicSession)
   }
   const [{ data: photos, error: pErr }, { data: takes, error: tErr }] = await Promise.all([
     sb
@@ -207,7 +227,7 @@ async function getPublicSession(sb: SupabaseClient, slug: string): Promise<Respo
     design: (t.design as unknown as PublicTake['design']) ?? null,
     has_video: !!t.video_key,
   }))
-  return json({ status: 'ok', name: s.name, expires_at: s.expires_at, photos, takes: publicTakes } satisfies PublicSession)
+  return json({ status: 'ok', name: s.name, expires_at: s.expires_at, studio, photos, takes: publicTakes } satisfies PublicSession)
 }
 
 async function loadPhoto(sb: SupabaseClient, id: string) {
@@ -477,11 +497,73 @@ async function serveOverlay(sb: SupabaseClient, store: Storage, id: string) {
   return serveObject(store, data.overlay_key)
 }
 
+// ── Studio settings (always the login's own studio: the id comes from the login, never from the request) ──
+
+const STUDIO_COLUMNS = 'id, name, logo_key, accent, whatsapp, session_days, created_at'
+
+async function updateStudio(req: Request, sb: SupabaseClient, studioId: string) {
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
+  if (!body || typeof body !== 'object') throw new HttpError(400, 'JSON body required')
+  const patch: Record<string, unknown> = {}
+  if ('name' in body) {
+    const name = String(body.name ?? '').trim()
+    if (!name || name.length > 60) throw new HttpError(400, 'Studio name must be 1–60 characters')
+    patch.name = name
+  }
+  if ('accent' in body) {
+    if (body.accent !== null && !(typeof body.accent === 'string' && isHexColor(body.accent))) {
+      throw new HttpError(400, 'Colour must be #rrggbb')
+    }
+    patch.accent = typeof body.accent === 'string' ? body.accent.toLowerCase() : null
+  }
+  if ('whatsapp' in body) {
+    const wa = normalizeWhatsapp(String(body.whatsapp ?? ''))
+    if (wa === undefined) throw new HttpError(400, 'Invalid WhatsApp number')
+    patch.whatsapp = wa
+  }
+  if ('session_days' in body) {
+    const days = Number(body.session_days)
+    if (!Number.isInteger(days) || days < SESSION_DAYS_RANGE.min || days > SESSION_DAYS_RANGE.max) {
+      throw new HttpError(400, `Link days must be ${SESSION_DAYS_RANGE.min}–${SESSION_DAYS_RANGE.max}`)
+    }
+    patch.session_days = days
+  }
+  if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to update')
+  const { data, error } = await sb.from('studios').update(patch).eq('id', studioId).select(STUDIO_COLUMNS).single()
+  if (error) throw error
+  return json(data)
+}
+
+/** New logo under a new name, then the old file goes (a failed upload leaves the old logo in place). */
+async function setStudioLogo(sb: SupabaseClient, store: Storage, studioId: string, file: File | null) {
+  const { data: old, error } = await sb.from('studios').select('logo_key').eq('id', studioId).single()
+  if (error) throw error
+  let logo_key: string | null = null
+  if (file) {
+    logo_key = storageKeys.studioLogo(studioId, crypto.randomUUID().slice(0, 8))
+    await store.put(logo_key, file, 'image/png')
+  }
+  const { data, error: upErr } = await sb.from('studios').update({ logo_key }).eq('id', studioId).select(STUDIO_COLUMNS).single()
+  if (upErr) {
+    if (logo_key) await store.remove([logo_key]).catch(() => {})
+    throw upErr
+  }
+  if (old.logo_key) await store.remove([old.logo_key]).catch(() => {})
+  return json(data)
+}
+
+async function serveStudioLogo(sb: SupabaseClient, store: Storage, studioId: string) {
+  const { data, error } = await sb.from('studios').select('logo_key').eq('id', studioId).maybeSingle()
+  if (error) throw error
+  if (!data?.logo_key) throw new HttpError(404, 'No logo')
+  return serveObject(store, data.logo_key)
+}
+
 /** Delete stored files of sessions that expired more than PURGE_GRACE_DAYS ago. */
 export async function purgeExpired(env: ServerEnv) {
   const sb = db(env)
   const store = createStorage(env, sb, STORAGE_BUCKET)
-  const graceDays = Number(env.PURGE_GRACE_DAYS) || 3
+  const graceDays = Number(env.PURGE_GRACE_DAYS) || PURGE_GRACE_DAYS
   const cutoff = new Date(Date.now() - graceDays * 86_400_000).toISOString()
   const { data: sessions, error } = await sb
     .from('sessions')
@@ -538,6 +620,12 @@ const routes: [method: string, pattern: RegExp, access: Access, handler: (ctx: C
   ['DELETE', new RegExp(`^/api/admin/sessions/${UUID}$`), 'studio', ({ sb, p, store }) => deleteSession(sb, store, p[0]), 'sessions'],
   ['POST', /^\/api\/admin\/templates$/, 'studio', ({ req, sb, store, studioId }) => createTemplate(req, sb, store, studioId)],
   ['DELETE', new RegExp(`^/api/admin/templates/${UUID}$`), 'studio', ({ sb, p, store }) => deleteTemplate(sb, store, p[0]), 'templates'],
+  ['GET', new RegExp(`^/api/public/studios/${UUID}/logo$`), 'public', ({ sb, p, store }) => serveStudioLogo(sb, store, p[0])],
+  // Studio settings: no id in the path, the handler only ever gets the login's own studio
+  ['PATCH', /^\/api\/admin\/studio$/, 'studio', ({ req, sb, studioId }) => updateStudio(req, sb, studioId)],
+  ['PUT', /^\/api\/admin\/studio\/logo$/, 'studio', async ({ req, sb, store, studioId }) =>
+    setStudioLogo(sb, store, studioId, fileField(await req.formData(), 'logo', ['image/png']))],
+  ['DELETE', /^\/api\/admin\/studio\/logo$/, 'studio', ({ sb, store, studioId }) => setStudioLogo(sb, store, studioId, null)],
   // Cleans every studio, so not something a studio may trigger
   ['POST', /^\/api\/admin\/purge$/, 'platform', async ({ env }) => json({ purged: await purgeExpired(env) })],
 ]

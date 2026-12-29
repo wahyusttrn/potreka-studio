@@ -8,7 +8,7 @@ create extension if not exists pgcrypto;
 create table if not exists public.studios (
   id           uuid primary key default gen_random_uuid(),
   name         text not null,
-  logo_key     text,                                -- studios/{id}/logo.png in storage
+  logo_key     text,                                -- studios/{id}/logo-{version}.png in storage
   accent       text,                                -- '#rrggbb' for the gallery
   whatsapp     text,
   session_days int  not null default 10 check (session_days between 1 and 90),

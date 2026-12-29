@@ -120,7 +120,7 @@ Key design decisions (and why):
   runs → 404 if the database doesn't show it to them, then the handler writes with the service role. The check lives in the
   router so a new route can't forget it. 404, not 403, so another studio's IDs reveal nothing. Two triggers hold even for
   the service role: a session never changes studio, and a photo/take can't use another studio's frame. `pnpm test:isolation`
-  proves it (66 checks); removing the router check makes 15 of them fail (verified).
+  proves it (81 checks since phase 3; removing the router check made 15 of the first 66 fail, verified).
 - **Public gallery never talks to Supabase directly**; it goes through the API, which enforces expiry.
 - **Lazy-only deps must be pre-bundled**: anything imported only from lazy admin routes goes in `optimizeDeps.include`
   (`vite.config.ts`). Otherwise Vite discovers it on first visit, re-optimizes, and the chunk import fails
@@ -171,12 +171,16 @@ scripts/test-isolation.ts  `pnpm test:isolation`: temp studios A/B + logins (A, 
 src/main.tsx               Entry: RouterProvider
 src/App.tsx                Route table: root route has errorElement + hydrateFallbackElement; admin routes lazy-loaded
 src/admin.tsx              AdminRoot = RequireAuth + AdminLayout (lazy chunk boundary)
-src/index.css              Tailwind import, theme fonts (Inter, Fraunces), .checker background
+src/index.css              Tailwind import, brand B tokens (`@theme`: colours cobalt/tomato/ink/paper/…, fonts Figtree +
+                           Bricolage Grotesque), `p { text-wrap-style: pretty }` (not the `text-wrap`
+                           shorthand: unlayered, it reset the wrap mode and broke Tailwind's `truncate`), .checker background
 
-src/lib/shared.ts          Types + constants shared by app AND API (Session, Photo, Template, Slot,
-                           PublicSession, SESSION_DAYS, RAW_MAX_EDGE, THUMB_MAX_EDGE, MAX_UPLOAD_BYTES, STORAGE_BUCKET, storageKeys, isExpired)
+src/lib/shared.ts          Types + constants shared by app AND API (Studio, Session, Photo, Template, Slot,
+                           PublicSession, PublicStudio, DEFAULT_ACCENT, isHexColor, normalizeWhatsapp, studioLogoUrl,
+                           LOGO_MAX_EDGE, SESSION_DAYS_RANGE, SESSION_DAYS, PURGE_GRACE_DAYS (3, the API's env overrides it), RAW_MAX_EDGE, THUMB_MAX_EDGE, MAX_UPLOAD_BYTES, STORAGE_BUCKET, storageKeys, isExpired)
 src/lib/supabase.ts        Browser supabase client + isSupabaseConfigured (placeholder-aware)
-src/lib/publicApi.ts       ApiError + public endpoints (NO supabase import)
+src/lib/publicApi.ts       ApiError, apiError (Indonesian text for 401/403/404/410/413/415/503, else the server's message)
+                           + public endpoints (NO supabase import)
 src/lib/api.ts             Authed request() + adminApi (uploads, deletes, photoBlob / photoUrl caches, emptied when the
                            signed-in user changes); re-exports publicApi
 src/lib/image.ts           decode, loadImage, resizeToJpeg, prepareUpload, drawCover, composeFrame, detectSlots, toBlob,
@@ -196,34 +200,55 @@ src/lib/flipbookPdf.ts     makeFlipbookPdf → PDF Blob. Sheet layouts in PAPER:
                            to edge, no margins/marks/text (borderless photo print). All: grey cut lines, vertical page
                            numbers in the binding margin, Latin-1 text only
 src/lib/download.ts        downloadBlob(blob, filename)
-src/lib/format.ts          DAY_MS, formatDate, formatDateTime, daysLeft, publicLink (VITE_PUBLIC_URL, else the open address)
-src/lib/frames.ts          isPotreka, ownFirst (studio's frames first), FRAME_GROUPS ("Your frames" / "Potreka frames")
+src/lib/format.ts          DAY_MS, formatDate, formatDayMonth, formatDayShort ("25 Des"), formatDateTime (all id-ID), daysLeft, publicLink
+                           (VITE_PUBLIC_URL, else the open address)
+src/lib/text.ts            **Every word on screen**, in Indonesian, grouped by screen (`t.sessions.create`, `t.gallery.saveBefore(…)`).
+                           No imports, so the gallery can use it. Also PDF header/instructions and the video/image errors
+src/lib/color.ts           contrast, gradientStops(hex) (brand stops for cobalt, else HSL lightness ±), textOn(accent) (white or
+                           ink, checked on the gradient's worst end), accentText, accentVars(accent|null) (gallery CSS variables)
+src/lib/frames.ts          isPotreka, ownFirst (studio's frames first), FRAME_GROUPS ("Bingkai kamu" / "Bingkai Potreka")
 src/lib/slug.ts            randomSlug(): 10 chars, no look-alike characters
 
-src/components/ui.tsx      Button (primary|secondary|ghost|danger), Spinner, Card, ErrorText, Badge
+src/components/ui.tsx      Button (primary|secondary|ghost|danger, size md 48 px | sm 40 px, pill), Spinner, Card, Field
+                           (label + hint), ErrorText, Badge (active|soon|expired)
+src/components/styles.ts   Class strings: field, fieldSm, label, link
+src/components/Logo.tsx    Mark (three fanned pages with gradients, ids from useId; `onColor` for cobalt backgrounds; `p` = the
+                           outlined "p" on the front page, for every use without the wordmark) + Logo (mark + wordmark "potreka")
+src/components/useStudio.ts useStudio(): the login's studio + setStudio, from AdminLayout's Outlet context
+src/components/useMedia.ts useMedia(query): live matchMedia (sessions page picks its placeholder by width)
 src/components/useAuth.ts  Supabase session hook (undefined = loading, null = logged out)
 src/components/RequireAuth.tsx, SetupNotice.tsx
-src/components/AdminLayout.tsx  Header "Potreka" + studio name (from `studios`, RLS returns only the login's own);
-                                "No studio for this login" page when there is none
+src/components/AdminLayout.tsx  Full-width header (68 px): logo, studio name, Sesi / Bingkai / Studio / Keluar ("Sesi" also
+                                active on a session's page). Phones: `<Mark p />` + studio name + one "Menu" button (four
+                                links don't fit 390 px; the mockup had two).
+                                Loads the studio row (RLS returns only the login's own) and passes it down as Outlet
+                                context; "Login ini belum punya studio" page when there is none
 src/components/DesignOptions.tsx  <option>s for flipbook design selects, in optgroups when the studio has own designs
-src/components/AdminImage.tsx   <img> for admin-only photos (adminApi.photoUrl: blob with auth header → object URL)
+src/components/AdminImage.tsx   <img> for admin-only photos (adminApi.photoUrl: blob with auth header → object URL);
+                                `lazy` waits until it is near the screen (session list thumbnails)
 src/components/Uploader.tsx     Drag/drop + picker: images → resize + upload (concurrency 2); a video → onVideo(file)
 src/components/VideoImporter.tsx  Video → pages: preview, fps detection, pages/s select, trim, page design + cover
                                 (`flipbook:design`, `flipbook:cover`), auto/pick mode (`flipbook:rate`, `flipbook:mode`),
                                 extract, review grid, createTake + upload (concurrency 4), then updateTake + MP4 from the
                                 in-memory frames + uploadTakeVideo
-src/components/FlipbookPlayer.tsx Animated page player (preloads, tap = play/pause, slider = flip). No Supabase import (gallery uses it)
-src/components/TakeCard.tsx     Admin take: designed preview (from thumbs), design select, cover toggle/title/subtitle,
-                                "Save design & remake video", Make/Download video, Download GIF, Print PDF (A4/Letter/4R,
+src/components/FlipbookPlayer.tsx Animated page player (preloads, tap = play/pause, slider = flip; `behind` draws e.g. the
+                                tilted page behind the pages only). No Supabase import (gallery uses it)
+src/components/TakeCard.tsx     Admin take, laid out like the mockup: designed preview (from thumbs) with a tilted tomato page
+                                on the left; on the right "n halaman · fps", "Desain: … · sampul: …" + an **Ubah** link that
+                                opens design select, cover toggle/title/subtitle and "Simpan desain dan buat ulang video"
+                                (Batal resets), the video status line, then Cetak PDF (A4/Letter/4R, main action), Buat/Unduh video, Unduh GIF (
                                 `flipbook:paper`; 4R shows a "print borderless" hint), delete. `pageLoader()` prefetches full pages per job
 src/components/Composer.tsx     Frame picker, slot assignment, drag/zoom per slot, live canvas preview, full-res render + upload
 src/components/RouteError.tsx  App error page; auto-reloads once (sessionStorage flag) when a lazy chunk fails to load
 src/components/QrCode.tsx, SessionStatus.tsx
 
-src/pages/Login.tsx, Sessions.tsx (list + create), SessionDetail.tsx (link/QR, 1 photos & video, 2 flipbook takes,
-          3 frame composer, 4 framed results),
+src/pages/Login.tsx, Sessions.tsx (list with a thumbnail per session + create, link days from the studio), SessionDetail.tsx (mockup layout: back
+          link with quiet Ganti nama / Hapus sesi, "Dibuat … · galeri terbuka sampai …", link card (tap the QR = big QR, tap
+          the link = open the gallery, Salin tautan, +30 hari), then plain h2 sections: Foto dan video, Flipbook, Bingkai
+          (composer in a card), Foto berbingkai),
           Templates.tsx (frames per kind, split into the studio's own and Potreka frames; new frame with auto slot
-          detection; Delete only on own frames), Gallery.tsx (public), NotFound.tsx
+          detection; Delete only on own frames), Studio.tsx (studio settings + live gallery preview + password),
+          Gallery.tsx (public, in the studio's look), NotFound.tsx
 
 public/sample-frames/      Sources of the 8 Potreka frames (SVG, transparent holes). Not offered in the app any more (v1.1:
                            they're Potreka frames every studio already has):
@@ -278,6 +303,8 @@ update types in `src/lib/shared.ts`, and note in both docs that the SQL must be 
 sessions/{sessionId}/{raw|framed|frame}/{photoId}.jpg
 sessions/{sessionId}/{raw|framed|frame}/{photoId}_thumb.jpg
 templates/{templateId}.png
+studios/{studioId}/logo-{8 random chars}.png     (studio logo: a new name per upload so caches never show the old one;
+                                                  the old file is deleted after the row points at the new one)
 sessions/{sessionId}/frame/{takeId}.mp4          (rendered flipbook video, overwritten on re-render)
 ```
 Same keys in R2 and Supabase. Deleting a session = `store.list('sessions/{id}/')` (all kinds, recursive: R2 lists by
@@ -291,7 +318,7 @@ An older schema had `photos.r2_key`; `schema.sql` renames it to `storage_key` if
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/health` | none | `{ok, error?}`; 503 if env missing |
-| GET | `/api/public/sessions/:slug` | none | `PublicSession`: `{status:'ok', name, expires_at, photos[] (incl. take_id, frame_index), takes: PublicTake[] ({id, fps, cover, design: {id,width,height,slots}|null, has_video})}` or `{status:'expired', …}`; 404 unknown |
+| GET | `/api/public/sessions/:slug` | none | `PublicSession`: `{status:'ok', name, expires_at, studio: {name, accent, whatsapp, logo (URL)|null}, photos[] (incl. take_id, frame_index), takes: PublicTake[] ({id, fps, cover, design: {id,width,height,slots}|null, has_video})}` or `{status:'expired', name, expires_at, studio}`; 404 unknown |
 | GET | `/api/public/photos/:id/:variant(full\|thumb)[?download=1]` | none | Streams from storage; **410 if expired** |
 | GET | `/api/templates/:id/overlay` | none | Frame PNG (needed same-origin for canvas) |
 | GET | `/api/admin/photos/:id/:variant` | staff | Same as public but ignores expiry |
@@ -306,6 +333,10 @@ An older schema had `photos.r2_key`; `schema.sql` renames it to `storage_key` if
 | DELETE | `/api/admin/sessions/:id` | staff | Session folders + row (photos cascade) |
 | POST | `/api/admin/templates` | staff | multipart `overlay` (image/png), `name`, `width`, `height`, `slots` (JSON, 1–20) |
 | DELETE | `/api/admin/templates/:id` | staff | Overlay file + row (framed photos keep, `template_id` → null) |
+| PATCH | `/api/admin/studio` | staff | JSON `{name? (1–60), accent?: '#rrggbb'|null, whatsapp? ('' = none, 08… → 628…), session_days? (1–90)}` → studio row. Always the login's own studio: there's no id in the path and an `id` in the body is ignored |
+| PUT | `/api/admin/studio/logo` | staff | multipart `logo` (image/png, made in the browser) → studio row; old logo file deleted |
+| DELETE | `/api/admin/studio/logo` | staff | Logo file + `logo_key` → null → studio row |
+| GET | `/api/public/studios/:id/logo[?v=…]` | none | The studio logo (also on expired galleries); 404 without one. `v` is only for cache busting |
 | POST | `/api/admin/purge` | platform | Run cleanup now (all studios) → `{purged}` |
 | GET | `/api/cron/purge` | `Authorization: Bearer $CRON_SECRET` | Vercel Cron entry → `{purged}`; 401 if the secret is missing or wrong |
 
@@ -360,7 +391,8 @@ the decoder, including from Safari on the phone itself.
 - **Print PDF**: full pages → `renderPrintPage` (900×600 JPEG q0.9) → 3×2 in cells. 72 pages + cover = 8 A4 sheets, ~4 MB,
   <1 s. **4R** (added 2026-11-10 on request): 6×4 in photo paper = exactly 4 pages, so no margins: meant for borderless
   photo printers (dye-sub/inkjet "borderless"); if a printer enlarges borderless prints, the outer ~1 mm can be lost
-  (designs keep decorations off the edges). 48 pages + cover = 13 sheets (verified: 6.00×4.00 in, cover/1/2/3 on sheet 1). Fonts on the cover use the page's loaded web fonts (Fraunces/Inter; `document.fonts.load` first).
+  (designs keep decorations off the edges). 48 pages + cover = 13 sheets (verified: 6.00×4.00 in, cover/1/2/3 on sheet 1). Fonts on the cover use the page's loaded web fonts (Bricolage Grotesque 800 title / Figtree 600 subtitle since phase 3,
+  was Fraunces/Inter; `document.fonts.load` first).
 - **Download GIF**: same pages/design/cover as the video, 720 px, not stored. 48 pages + cover ≈ 2.8 MB in ~5 s.
 - With a design, the video shows the whole printed page (incl. the binding margin), so it looks like the physical page.
 
@@ -395,7 +427,14 @@ changes (`onAuthStateChange`), so a logout or another login on a shared studio P
 Never pre-load full images for grids.
 
 ### Public gallery (`Gallery.tsx`)
-States: loading / 404 "Link not found" / error / expired / empty ("photos are on their way") / ok.
+**The studio's brand, not Potreka's** (v1.1 phase 3): the studio logo (or its name in its colour), its accent on the main
+buttons and on the tilted page behind the flipbook, and only a small "Dibuat dengan Potreka" footer. `Shell` sets the CSS
+variables from `accentVars()`: `--accent-from/-to` (the colour's gradient), `--on-accent` (`textOn`: dark text when the
+gradient is too light), `--accent-text` and `--page-from/-to`; no accent = Potreka cobalt (+ tomato page). The studio
+settings preview uses the same function, so it matches the gallery. Order: studio, session name, "Simpan foto dan videonya sebelum 7 Januari", flipbooks, framed,
+all photos, **Simpan semua foto** at the bottom (as in the approved mockup). Expired: "Galeri ini sudah ditutup" + a
+**Chat studio di WhatsApp** button (`wa.me/<number>?text=…`) when the studio set a number.
+States: loading / 404 "Tautan tidak ditemukan" / error / expired / empty ("Fotonya sedang disiapkan") / ok.
 Flipbook takes come first: the stored **MP4** (`<video autoplay loop muted playsinline>`) + **Save video** (phones: fetch, then a
 second tap opens the share sheet; computers: `?download=1`). If no video was rendered yet: `FlipbookPlayer` over the
 plain thumbs, without a save button. **Save GIF** (always shown) builds the GIF on the device from the thumbs + the take's
@@ -410,7 +449,18 @@ that fetch fails, get the **Download** link (`?download=1`).
 (share needs a fresh user gesture); otherwise zip with `fflate.zipSync(level 0)` and download.
 
 ### Sessions
-Create inserts `{slug: randomSlug(), name, expires_at: now + SESSION_DAYS}` directly via supabase-js.
+Create inserts `{slug: randomSlug(), name, expires_at: now + studio.session_days}` directly via supabase-js.
+The list shows the first raw photo of each session (`first:photos(id)` with a referenced-table limit), loaded lazily.
+Layout from the mockups (2026-12-29): desktop = create form in a card + one list card, rows "28 Des 2026 · 8 foto · 1 flipbook"
+(`takes(count)`) with the status badge, an ended session adds "file dihapus <expiry + PURGE_GRACE_DAYS>"; phones = input +
+full-width button with no card, rows as separate cards with "8 foto · 1 flipbook · 9 hari lagi" and no badge. The search box
+appears only from `SEARCH_FROM` (12) sessions: the mockups have none and a short list doesn't need it.
+
+### Studio settings (`Studio.tsx`, `/admin/studio`)
+Logo (PNG/JPEG/WebP → PNG ≤ 512 px in the browser, uploaded at once; Hapus logo), name, colour (picker + `#rrggbb`, empty =
+Potreka cobalt), WhatsApp (08… stored as 628…, `normalizeWhatsapp` on both sides), link days (1–90, for new sessions), and a
+password change (`supabase.auth.updateUser`). The preview on the right is a small copy of the gallery that follows the fields
+while typing. Saved through the API (`PATCH /api/admin/studio`), never directly: logins have no write rights on `studios`.
 Extend: `max(now, expires_at) + 30 days`. Rename via `window.prompt`. Delete via the API.
 
 ---
@@ -422,14 +472,37 @@ Extend: `max(now, expires_at) + 30 days`. Rename via `window.prompt`. Delete via
   `pnpm approve-builds <pkg> -y` (writes `allowBuilds` in `pnpm-workspace.yaml`).
 - **React Compiler is on**: don't add `useMemo`/`useCallback`/`memo` for performance. Plain `useState` + `useEffect`
   data loading; no global state library. Keep effects cancel-safe (`let alive = true` pattern).
-- **Styling**: Tailwind utility classes, stone palette, `font-display` (Fraunces) for headings. Reuse `ui.tsx` primitives
-  before writing new button/card styles. The gallery is **mobile-first**. The admin is laid out for the studio PC but
+- **Look: brand B "Lembar demi Lembar"** (approved 2026-12-28; design file `ArtCraft/Agents/FigCraft/Potreka/Potreka-Brand.figcraft`,
+  outside the repo). Tokens in `index.css`: `cobalt` #2140B8 (actions, links), `tomato` #E4472B (shapes only, never small text),
+  `ink`, `paper` #F6F6F3 (page), `muted` #5A5A5A (secondary text), `line`, `field` (input borders), `cobalt-tint`, `quiet`,
+  `danger`, `hover` #EEF1FB. Fonts: **Figtree** body, **Bricolage Grotesque** (`font-display`, 700/800) headings.
+  **Gradients** (2026-12-29, on request): every coloured surface and the logo pages get a subtle gradient, lighter top-left,
+  darker bottom-right (cobalt #2E4FD0→#1A33A3, tomato #EC5634→#D53A20, ink #2E2E2E→#0B0B0B, light page #FFFFFF→#E4E4DE):
+  utilities `bg-cobalt-gradient(-dark)`, `bg-tomato-gradient`, `bg-accent-gradient`, `bg-page-gradient` in `index.css`.
+  Text, links, thin lines and progress bars stay flat. A studio's colour gets the same treatment (`accentVars`).
+  **Hover on white surfaces uses `hover`, never `paper`**: paper is the page colour, so a hovered row or white button melted
+  into the page. **The mark without the wordmark always carries the "p"** (`<Mark p />`, `public/favicon.svg`); next to the
+  word "potreka" (header logo, "Dibuat dengan Potreka" footer) it doesn't. Pill buttons, cards radius 12
+  with a 1 px `line` ring, inputs 48 px. One tilted page (`rotate-3`, i.e. clockwise as in the mockups, tomato or the studio
+  colour) behind the main card of a screen, no more.
+  **The approved FigCraft mockups are the reference for layout** (Login · phone, Sessions · desktop/phone, Session detail ·
+  desktop, Gallery · phone, Gallery · expired): Wahyu said the first build didn't look like them (2026-12-29), so each
+  screen was rebuilt from the mockup's own measurements and compared side by side (see §10). No kickers above headings, no icon tiles, no exclamation marks.
+- **Text**: every word on screen comes from `src/lib/text.ts` (Indonesian, "kamu" to customers, short staff commands).
+  Never hard-code a label in a component. Server error messages stay English; `apiError` swaps in Indonesian for the
+  statuses people can actually hit.
+- **impeccable** (design anti-pattern checker, 2026-12-28: 0 findings on 8 pages): run it on the *rendered* pages, it only
+  regex-matches TSX source. Public pages: `DO_NOT_TRACK=1 IMPECCABLE_OFFLINE=1 IMPECCABLE_NO_UPDATE_CHECK=1 pnpm dlx
+  impeccable@4.13.21 detect --json --viewport 390x900 http://localhost:5199/s/<slug>`; admin pages: log in in a headless
+  Chrome with a debugging port and use `--cdp <port>` on each page.
+- **Styling**: Tailwind utility classes with the tokens above. Reuse `ui.tsx` / `styles.ts` before writing new button,
+  card or field styles. The gallery is **mobile-first**. The admin is laid out for the studio PC but
   **must also work on a phone** (staff upload straight from an iPhone; 2026-11-10). Rules:
   - Check new admin UI at **390 px**: nothing may stick out (iOS then zooms the whole page out). Grid/flex children that
     hold inputs or button rows need `min-w-0`; fixed sizes need a phone variant (e.g. `w-16 sm:w-20`).
   - No hover-only controls: pair `group-hover:` with `pointer-coarse:` (photo Save/Delete buttons).
   - Form fields are 16 px on touch screens (`index.css`, `@media (pointer: coarse)`), otherwise iPhone Safari zooms in on focus.
-  - Touch wording via `pointer-coarse:` ("Tap to choose…" instead of "Drop … or click").
+  - Touch wording via `pointer-coarse:` ("Ketuk untuk memilih…" instead of "Taruh … atau klik").
 - **Types shared with the API go in `src/lib/shared.ts`** (it's included in `tsconfig.server.json`). It must stay
   free of DOM/browser APIs and imports.
 - `tsconfig` is split: `tsconfig.app.json` (src), `tsconfig.server.json` (server/app.ts, api/, shared.ts),
@@ -500,6 +573,20 @@ Phase 2 browser check (2026-12-28, 14 checks at 390 px, dev server with `--mode`
 VITE_PUBLIC_URL): header name per studio, frames split with Delete only on own, own frame chosen first in the composer,
 grouped design select, link uses VITE_PUBLIC_URL, a blob URL stops loading after logout, B doesn't see A's frames.
 Demo studio A has its own frame "Strip Studio A" and design "Halaman Studio A".
+Phase 3 browser check (2026-12-28, 32 checks at 390 px + screenshots at 390/1280, script in the scratchpad): Indonesian on
+every screen, brand fonts load, paper background, phone menu, lazy row thumbnails, every page fits 390 px, studio settings
+preview follows the colour (dark text on #f5d000), save + logo upload, the gallery shows the logo and the studio colour, the
+expired gallery's WhatsApp link (`wa.me/628…`), unknown link; demo studio A is put back afterwards. `pnpm test:isolation`
+gained 15 checks for studio settings (own studio only, body `id` ignored, validation, logo file under `studios/{id}/`,
+each gallery shows its own studio, logo removal deletes the file).
+Gradient + "p" check (2026-12-29, 10 checks): cobalt gradient on the main button, hovered session row differs from the page,
+header mark uses its gradient without a "p", the 404 mark has the "p", preview with #f5d000 → yellow gradient + dark text and
+#0e7c66 → white text, gallery button + tomato page gradients, footer mark without "p"; phase 3 check still 32/32, impeccable 0.
+Mockup match (2026-12-29): export each mockup frame from FigCraft at 1×, screenshot the same page at the same size (DPR 1,
+demo studio A) and put them side by side; read positions from the mockup layers (`get_node`) and measure rows with PIL where
+it matters (login logo/title now within 1 px). After it: phase 3 check 32/32 (two checks updated for intended changes: no
+subtitle on the phone list, "Simpan semua foto" is outlined), gradient check 11/11 (+ the phone header mark has the "p"),
+impeccable 0 on all 7 pages.
 Smoke test the API: `pnpm dev`, then `curl localhost:<port>/api/health` (`{"ok":true}`, or 503 "Missing env" without keys),
 `/api/nope` (404 JSON), `/api/cron/purge` without the secret (401). `/s/anything` must return the SPA HTML.
 

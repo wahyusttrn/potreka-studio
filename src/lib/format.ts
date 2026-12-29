@@ -1,11 +1,24 @@
 export const DAY_MS = 86_400_000
 
+// Dates are written the Indonesian way ("7 Jan 2027", "10 Des, 19.53"), whatever the device language.
+const LOCALE = 'id-ID'
+
 export function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+  return new Date(iso).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** "7 Januari": for sentences addressed to customers */
+export function formatDayMonth(iso: string) {
+  return new Date(iso).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long' })
+}
+
+/** "25 Des": short, for list rows */
+export function formatDayShort(iso: string) {
+  return new Date(iso).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' })
 }
 
 export function formatDateTime(iso: string) {
-  return new Date(iso).toLocaleString(undefined, {
+  return new Date(iso).toLocaleString(LOCALE, {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',

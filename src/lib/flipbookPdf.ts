@@ -5,6 +5,7 @@ import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib'
 import { renderPrintPage, type PageDesign } from './flipbook'
 import { toBlob } from './image'
 import { FLIPBOOK_PAGE, type FlipbookCover } from './shared'
+import { t } from './text'
 
 export type Paper = 'a4' | 'letter' | '4r'
 
@@ -27,7 +28,7 @@ const PAPER: Record<Paper, SheetLayout> = {
 const PT = 72
 const HEADER = 20
 const FOOTER = 20
-const INSTRUCTIONS = 'Print at 100% (Actual size). Cut on the grey lines, stack in order with the cover on top, staple on the left.'
+const INSTRUCTIONS = t.flipbook.pdfInstructions
 
 export interface FlipbookPdfInput {
   count: number
@@ -65,7 +66,7 @@ export async function makeFlipbookPdf(input: FlipbookPdfInput): Promise<Blob> {
   const sheets = Math.ceil(items / perSheet)
   const grey = rgb(0.75, 0.75, 0.75)
   const headerText = (n: number) =>
-    latin1(`Flipbook - ${input.title} - sheet ${n} of ${sheets} - ${input.count} pages${hasCover ? ' + cover' : ''}`)
+    latin1(t.flipbook.pdfHeader(input.title, n, sheets, input.count, hasCover))
 
   let page = pdf.addPage([pw, ph])
   for (let k = 0; k < items; k++) {

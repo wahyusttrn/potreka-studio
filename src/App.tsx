@@ -24,6 +24,7 @@ export const router = createBrowserRouter([
             lazy: () => import('./pages/SessionDetail').then((m) => ({ Component: m.SessionDetail })),
           },
           { path: 'templates', lazy: () => import('./pages/Templates').then((m) => ({ Component: m.Templates })) },
+          { path: 'studio', lazy: () => import('./pages/Studio').then((m) => ({ Component: m.Studio })) },
         ],
       },
       // Public gallery the customer opens from the QR code

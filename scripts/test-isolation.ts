@@ -244,12 +244,47 @@ try {
   const ownTpl = await api('POST', '/api/admin/templates', a.token, templateForm('photo'))
   if (ownTpl.data?.id) made.templates.push(ownTpl.data.id)
   check('A can delete its own frame', ownTpl.status === 201 && (await api('DELETE', `/api/admin/templates/${ownTpl.data.id}`, a.token)).status === 200)
+
+  // ── Studio settings: always the login's own studio ──
+  const patched = await api('PATCH', '/api/admin/studio', a.token, {
+    id: B, // ignored: the studio comes from the login
+    name: `ISO A2 ${run}`,
+    accent: '#7A4B2A',
+    whatsapp: '0812 3456 7890',
+    session_days: 14,
+  })
+  check('A can change its studio settings', patched.status === 200 && patched.data?.id === A, String(patched.status))
+  check('settings are cleaned up (colour lowercase, 08… → 628…)', patched.data?.accent === '#7a4b2a' && patched.data?.whatsapp === '6281234567890')
+  const studioB = await one(sb.from('studios').select('name, accent, whatsapp, session_days').eq('id', B).single())
+  check("B's studio is untouched by A's settings", studioB.name === `ISO B ${run}` && !studioB.accent && !studioB.whatsapp && studioB.session_days === 10)
+  check("A's login can't write the studios table directly", !!(await dbA.from('studios').update({ name: 'x' }).eq('id', A).select()).error ||
+    (await one(sb.from('studios').select('name').eq('id', A).single())).name === `ISO A2 ${run}`)
+  for (const [what, body] of [['colour', { accent: 'red' }], ['link days', { session_days: 0 }], ['WhatsApp', { whatsapp: '0812' }], ['name', { name: ' ' }]] as const) {
+    const r = await api('PATCH', '/api/admin/studio', a.token, body)
+    check(`invalid ${what} → 400`, r.status === 400, String(r.status))
+  }
+  check('platform admin has no studio settings → 403', (await api('PATCH', '/api/admin/studio', platform.token, { name: 'x' })).status === 403)
+  check('login without a studio has no studio settings → 403', (await api('PATCH', '/api/admin/studio', none.token, { name: 'x' })).status === 403)
+
+  const lf = new FormData()
+  lf.set('logo', new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }), 'logo.png')
+  const logoA = await api('PUT', '/api/admin/studio/logo', a.token, lf)
+  check("A's logo is stored under A's studio", logoA.status === 200 && String(logoA.data?.logo_key).startsWith(`studios/${A}/`), String(logoA.status))
+  check("A's logo is public", (await api('GET', `/api/public/studios/${A}/logo`)).status === 200)
+  check('a studio without a logo → 404', (await api('GET', `/api/public/studios/${B}/logo`)).status === 404)
+  const galA = await api('GET', `/api/public/sessions/isoa${run}`)
+  const galB = await api('GET', `/api/public/sessions/isob${run}`)
+  check("each gallery shows its own studio", galA.data?.studio?.name === `ISO A2 ${run}` && galA.data?.studio?.whatsapp === '6281234567890' &&
+    !!galA.data?.studio?.logo && galB.data?.studio?.name === `ISO B ${run}` && galB.data?.studio?.logo === null)
+  const noLogo = await api('DELETE', '/api/admin/studio/logo', a.token)
+  check('removing the logo deletes its file', noLogo.status === 200 && noLogo.data?.logo_key === null && (await store.list(`studios/${A}/`)).length === 0)
 } catch (e) {
   failures.push(`crashed: ${e instanceof Error ? e.message : JSON.stringify(e)}`)
 } finally {
   // ── Clean up everything this run made ──
   const keys: string[] = []
   for (const id of made.sessions) keys.push(...(await store.list(`sessions/${id}/`)))
+  for (const id of made.studios) keys.push(...(await store.list(`studios/${id}/`)))
   const tpls = made.templates.filter(Boolean)
   if (tpls.length) keys.push(...(await one(sb.from('templates').select('overlay_key').in('id', tpls))).map((t) => t.overlay_key))
   await store.remove(keys)

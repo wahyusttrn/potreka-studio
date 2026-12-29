@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { isRouteErrorResponse, useRouteError } from 'react-router'
-import { Spinner } from './ui'
+import { t } from '../lib/text'
+import { Button, Spinner } from './ui'
 
 const RELOAD_KEY = 'flipbook:chunk-reload'
 
@@ -37,20 +38,16 @@ export function RouteError() {
     ? `${error.status} ${error.statusText}`
     : error instanceof Error
       ? error.message
-      : 'Unknown error'
+      : t.common.error
 
   return (
     <div className="grid min-h-dvh place-items-center px-4 text-center">
       <div className="max-w-md">
-        <h1 className="font-display text-3xl">Something went wrong</h1>
-        <p className="mt-3 text-sm break-words text-stone-600">{message}</p>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="mt-5 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white"
-        >
-          Reload
-        </button>
+        <h1 className="font-display text-[40px] leading-[44px] font-extrabold tracking-tight">{t.routeError.title}</h1>
+        <p className="mt-3 break-words text-muted">{message}</p>
+        <Button className="mt-6" onClick={() => window.location.reload()}>
+          {t.common.reload}
+        </Button>
       </div>
     </div>
   )
