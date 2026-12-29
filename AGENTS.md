@@ -621,12 +621,19 @@ confirms), an internal note, payments and history.
 
 ## 9. Env & config
 
-**During the v1.1 build (since 2026-12-28, see `docs/potreka-v1.1-plan.md`)** the local `.env` points at the new Supabase
-project `potreka` (org Crelog Studios) and the R2 bucket `potreka`, which hold made-up data only (8 built-in frames copied from
-live with the same IDs, 3 demo sessions). The live keys are in `.env.live.local` (ignored by git via `*.local`; Vite only loads it
-with `--mode live`, so it's never picked up by accident). Never point `.env` at live while building, and never run test
-scripts against `.env.live.local`. From launch day the new project and bucket are production and the old pair becomes the test
-pair (plan §8).
+**Launched 2026-12-29 (v1.1.0, tag `v1.1.0`, merged to `main`).** The new Supabase project `potreka` (org Crelog Studios, Tokyo)
+and the R2 bucket `potreka` are **production**: Vercel Production was switched with `vercel env update` (values replaced in
+place, secrets kept as secrets) and `PLATFORM_ADMIN_EMAILS` added. The live studio is **Dilangit Studio** (Pro with every
+feature, `paid_until` 2099-12-31 = no end date, managed by hand; deal label "harga founder", price saved Rp200.000; the Potreka
+line kept with `removeBrand: false`). Its 18 sessions / 299 photos / 598 files were copied with `pnpm copy:potreka` and checked
+against the old database and bucket on the live site (18/18 galleries, 246/246 files byte-identical). Before the copy, a JSON
+backup of the old project went to `~/Documents/Devs/potreka-backups/` (outside the repo).
+The local `.env` now points at **production**: `ISOLATION_TEST_PROJECT` and `DATABASE_URL` are commented out, so the isolation
+test and the schema runner refuse. Never run test scripts until the test pair is set up. The old project + `flipbook-photos`
+(keys in `.env.live.local`, never changed by the launch) become the test pair after a calm week (plan §8); **until then Vercel
+Preview points at production too**, so don't push experiments to other branches. A Vercel rollback to the previous production
+deploy goes back to v1.0.0 on the old pair (deploys keep the env they were built with); data made in v1.1 after launch would
+then need copying back.
 
 `.env` (gitignored) holds everything. Vite exposes only `VITE_*` to the browser bundle; the dev middleware reads **all** keys
 with `loadEnv(mode, root, '')` on every request. On Vercel, the same keys are set in Project → Settings → Environment

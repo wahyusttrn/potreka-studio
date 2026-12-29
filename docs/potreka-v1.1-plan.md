@@ -509,7 +509,7 @@ Done 2026-12-28: 14/14 browser checks at 390 px.
       project into the new one, **keeping every ID**, and every file from the current bucket into the new one **under the same
       name**, so QR links and stored file names keep working. Safe to run twice (skips what's already there); never deletes.
 - [x] Rehearse the move twice (2026-12-29: both clean; real data wiped again after).
-- [ ] Launch.
+- [x] Launch (2026-12-29: Dilangit Studio on the new project and bucket, v1.1.0 on `main`).
 
 ### Before the first paying studio (not before launch)
 - [ ] Move hosting to a plan that allows commercial use.

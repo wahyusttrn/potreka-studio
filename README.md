@@ -66,13 +66,12 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
 4. `pnpm dev` → open the printed URL + `/admin`. `/api/*` runs inside the Vite dev server.
    `GET /api/health` reports whether the API's env is complete and which storage it uses (`"storage": "r2"`).
 
-**While Potreka v1.1 is being built** (since 2026-12-28, plan in `docs/potreka-v1.1-plan.md`): on the maintainer's Mac, `.env`
-points at the new Supabase project `potreka` and R2 bucket `potreka`, filled with made-up data only. The live keys (current
-project, `flipbook-photos`) are kept in `.env.live.local`. Anything run with `.env` (`pnpm dev`, `pnpm migrate:r2`) therefore
-works on the new project, not on the live site.
-Two extra keys exist only in that local `.env`, never on Vercel: `ISOLATION_TEST_PROJECT` (marks the project as a test
-project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.sql` from the Mac). Demo logins:
-`.demo-logins.local`.
+**Since the v1.1.0 launch (2026-12-29)** the project `potreka` and the R2 bucket `potreka` are **production**: Vercel
+Production and the maintainer's local `.env` point at them, so `pnpm dev` works on real studio data. The test marker
+(`ISOLATION_TEST_PROJECT`) and `DATABASE_URL` are switched off in that `.env`, so `pnpm test:isolation` and the schema runner
+refuse. The old v1.0 project + `flipbook-photos` bucket (keys in `.env.live.local`) are untouched and become the test pair after
+a calm week (plan §8); until then **Vercel Preview also points at production**. Production logins: `.potreka-logins.local`
+(git-ignored).
 
 ## Scripts
 
