@@ -28,10 +28,19 @@ Deliberately **out of scope for now** (user decisions, 2026-11-07). Don't build 
 
 Constraint: everything must run on **free tiers**: Supabase free (DB, auth) + Cloudflare R2 free (files) + Vercel Hobby (hosting + API + cron).
 Hosting decision (2026-11-08): the user deploys on **Vercel**. The API was first a Cloudflare Worker and was ported to a
-Vercel Function; Cloudflare is no longer used anywhere.
+Vercel Function (Cloudflare is now used only for R2 file storage).
+Hosting review (2026-12-12): the user chose to **stay on Vercel Hobby for now**. Known limits: Hobby is for non-commercial use
+only, and includes 10 GB/month of traffic through functions (every photo passes through one; a 319-photo session is 134 MB
+per full download). If that changes: **Cloudflare Workers Paid** ($5/month, no traffic charge) is the first choice; Netlify
+Free ($0, client work allowed) is the fallback, but 300 credits/month ≈ 5 GB plus deploys, then the whole site pauses.
+Workers *Free* is not suitable: 10 ms CPU per request is too tight for uploads (measured in local workerd: ~3.5 ms for
+0.3 MB, ~9 ms for 4 MB on a fast Mac), and its 50 subrequests per request would break `purgeExpired` at ~10 sessions.
 Storage decision (2026-11-08): the user chose **Supabase Storage over Cloudflare R2** to avoid extra setup for the
 prototype, accepting the 1 GB / ~5 GB egress limits.
 **Moved to Cloudflare R2 (2026-12-09, user decision)** at 280 MB / 27 % of the Supabase quota, for 10 GB and free egress.
+Production switched the same day; on 2026-12-11 the Supabase `photos` bucket was **emptied** (2,073 files: the 1,787 copied
+to R2 + 286 orphans, checked file by file first). R2 is now the only copy: going back to `supabase` would need the files
+copied back first.
 Both backends stay behind `server/storage.ts`, picked by the explicit `STORAGE_PROVIDER` (`r2` | `supabase`): an implicit
 "R2 if keys exist" switch would silently fall back to an empty Supabase store if a key went missing on Vercel. Files still
 go through the API (expiry check, same-origin for canvas); direct presigned R2 URLs are the next step only if Vercel
@@ -72,7 +81,7 @@ Other deps: `@supabase/supabase-js`, `qrcode` (QR images), `fflate` (zip in brow
 
 ```
 Browser (React SPA, static from dist/)
- ├─ /admin/*  ── supabase-js (RLS, logged-in staff) ──► Supabase: sessions, templates (read/write), photos (read)
+ ├─ /admin/*  ── supabase-js (RLS, a studio's login) ──► Supabase: own studio's rows (read; session name/expiry write)
  │           └─ fetch /api/admin/* (Bearer <supabase access token>) ──► API
  └─ /s/:slug  ── fetch /api/public/* (no auth) ──► API
 API = handleApi() in server/app.ts
@@ -80,6 +89,11 @@ API = handleApi() in server/app.ts
  ├─ dev:  server/storage.ts          Storage interface (put, remove, list(prefix), get(key, range) → Response|null) + r2Storage
                            and supabaseStorage, createStorage(env), storageConfigError. Imports npm packages only,
                            so Node can run it directly (the migration script does)
+scripts/copy-to-potreka.ts `pnpm copy:potreka --from <env> --to <env> --studio <id> [--check]`: moves one studio's sessions,
+                           takes, photos and own frames between v1.0 and v1.1 projects + buckets, keeping ids and file names.
+                           Only columns both sides have (read from each project's REST schema); `--studio` = the target studio
+                           (v1.0 → v1.1) or the source studio (the way back). Upserts by id, skips files already there, never
+                           deletes; ends by comparing every row and every file size (exit 1 on any difference)
 scripts/migrate-to-r2.ts   `pnpm migrate:r2 [--check]`: copy every file the DB points at from Supabase to R2, skipping
                            what R2 already has (re-runnable); never deletes
 server/devApi.ts (Vite middleware) → ssrLoadModule('/server/app.ts') → handleApi, env from .env
@@ -104,7 +118,36 @@ Key design decisions (and why):
 - **All image processing is in the browser** (canvas): resize before upload, frame compositing, hole detection.
   No server image processing, which keeps it free and simple.
 - **Photo rows are written only by the API** (service role), together with the file upload, so DB and storage stay consistent.
-  Sessions and templates' simple fields are written by the admin client directly through RLS.
+  The admin client only creates sessions and changes a session's name/expiry directly (RLS + column grants).
+- **Studios are kept apart by two locks (v1.1, 2026-12-28)**: (1) RLS: every policy is "this login's studio", through
+  `my_studio_id()` (security definer, reads `studio_logins`); (2) the API: admin routes declare which item they work on
+  (`owns`), and the router loads it **with the login's own token** (`asLogin`, publishable key + Bearer) before the handler
+  runs → 404 if the database doesn't show it to them, then the handler writes with the service role. The check lives in the
+  router so a new route can't forget it. 404, not 403, so another studio's IDs reveal nothing. Two triggers hold even for
+  the service role: a session never changes studio, and a photo/take can't use another studio's frame. `pnpm test:isolation`
+  proves it (120 checks since phase 4; removing the router check made 15 of the first 66 fail, verified).
+- **Logins without email (v1.1 phase 4)**: Supabase's built-in mail only reaches our own team, so the platform admin creates
+  each studio's login with a **temporary password** and sends it on WhatsApp. `studio_logins.must_change_password` (true for
+  a new login and after a reset) makes `loginStudio()` refuse **every studio route** with 403 "Choose your own password first",
+  so the first-sign-in screen isn't only a screen rule. Every password change and reset goes through the API, which then calls
+  `sign_out_everywhere(uid)` (security definer, deletes the user's `auth.sessions`; service role only): old refresh tokens
+  stop working, so a reset locks out a former employee's devices. The client signs straight back in with the new password.
+- **Plans (v1.1 phase 5, `src/lib/plans.ts`)**: three packages (Starter / Studio / Pro: sessions a month, own frames, link
+  days, flipbook, own colour, hiding "Dibuat dengan Potreka"), a custom deal on top (`overrides`: only those switches + price,
+  label, end date), and an **account status worked out from dates, never stored**: trial (14 days of Studio) → active (paid)
+  → due (7 days after the paid date, all still works) → view only; plus paused, suspended, closed set by the platform admin.
+  Date changes land at **04:00 Jakarta** (`at4am`), never during opening hours, so no daily job is needed. **The API enforces,
+  the screens explain**: studio routes that create something declare `needs` (`create | session | flipbook | frame`) in the
+  route table and the router runs `requireAllowed()` before the handler, like `owns`. View only / paused may look, download,
+  extend (+30) and delete. Going over the session limit never stops work: a note at 80 %, an upgrade line at 100 %, and new
+  sessions stop only at 2× (`SESSION_BLOCK_AT`). Closed and suspended studios can't use their login (403 on every studio route,
+  `/api/me` → `blocked`; deleting a closed studio's data after 30 days is **manual for now**, see the plan's open items). **Billing never reaches customers**: galleries keep working until their own date in every status
+  except **suspended** (the emergency brake for abuse/legal), which closes them. A downgrade deletes nothing: the saved colour
+  stays saved (the gallery just doesn't use it), extra frames stay, old flipbooks still play. Pausing keeps paid days: the
+  paid date moves by the pause length at once and the unused part is taken back on an early resume. Errors carry a `code`
+  (`view_only`, `paused`, `closed`, `suspended`, `session_limit`, `no_flipbook`, `frame_limit`, `no_accent`, `link_days`,
+  `password_first`) that the app turns into Indonesian (`t.common.codes`). `pnpm test:plans` (34 checks, no network) covers
+  every status, limits, deals and dates; `pnpm test:isolation` checks the API side.
 - **Public gallery never talks to Supabase directly**; it goes through the API, which enforces expiry.
 - **Lazy-only deps must be pre-bundled**: anything imported only from lazy admin routes goes in `optimizeDeps.include`
   (`vite.config.ts`). Otherwise Vite discovers it on first visit, re-optimizes, and the chunk import fails
@@ -145,19 +188,36 @@ server/app.ts              API: handleApi(req, env, url?), ServerEnv, router tab
 server/devApi.ts           Vite plugin: serves /api/* in `pnpm dev` with handleApi (Node req → Web Request)
 api/index.ts               Vercel Function entry (`export default { fetch }`); restores the path from `__path`
 vercel.json                framework vite, pnpm install/build, outputDirectory dist, rewrites, crons
-supabase/schema.sql        Tables, indexes, RLS, storage bucket. Idempotent; run in Supabase SQL editor
+supabase/schema.sql        Tables, indexes, RLS, triggers, storage bucket. Idempotent; v1.1 is a fresh setup (needs a project
+                           without sessions). Run in the Supabase SQL editor, or with DATABASE_URL (see §9)
+scripts/test-plans.ts      `pnpm test:plans`: the rules in plans.ts (statuses, limits, deals, prices, 04:00 dates, payment periods)
+scripts/test-isolation.ts  `pnpm test:isolation`: temp studios A/B + logins (A, B, platform admin, no studio), checks the
+                           database rules, triggers and every admin route against the other studio, then deletes it all.
+                           Loads server/app.ts through Vite (`ssrLoadModule`, same as dev); refuses without ISOLATION_TEST_PROJECT
 .env / .env.example        All env: VITE_* for the browser build, the rest for the API (dev reads .env via loadEnv)
 
 src/main.tsx               Entry: RouterProvider
 src/App.tsx                Route table: root route has errorElement + hydrateFallbackElement; admin routes lazy-loaded
-src/admin.tsx              AdminRoot = RequireAuth + AdminLayout (lazy chunk boundary)
-src/index.css              Tailwind import, theme fonts (Inter, Fraunces), .checker background
+src/admin.tsx              AdminRoot = RequireAuth + gate on `useMe`: platform admin → /platform, temporary password →
+                           FirstPassword, else AdminLayout (lazy chunk boundary)
+src/platform.tsx           PlatformRoot = RequireAuth + platform-only gate (others → /admin) + PlatformLayout. Its own lazy
+                           chunk, so studios and customers never download the platform pages
+src/index.css              Tailwind import, brand B tokens (`@theme`: colours cobalt/tomato/ink/paper/…, fonts Figtree +
+                           Bricolage Grotesque), `p { text-wrap-style: pretty }` (not the `text-wrap`
+                           shorthand: unlayered, it reset the wrap mode and broke Tailwind's `truncate`), .checker background
 
-src/lib/shared.ts          Types + constants shared by app AND API (Session, Photo, Template, Slot,
-                           PublicSession, SESSION_DAYS, RAW_MAX_EDGE, THUMB_MAX_EDGE, MAX_UPLOAD_BYTES, STORAGE_BUCKET, storageKeys, isExpired)
+src/lib/shared.ts          Types + constants shared by app AND API (Studio, Session, Photo, Template, Slot,
+                           PublicSession, PublicStudio, DEFAULT_ACCENT, isHexColor, normalizeWhatsapp, studioLogoUrl,
+                           Me, PlatformStudio, PASSWORD_MIN (8),
+                           EXTEND_DAYS (30), SESSION_NAME_MAX, randomSlug (10 chars, no look-alikes; slugs and temporary
+                           passwords),
+                           LOGO_MAX_EDGE, SESSION_DAYS_RANGE, SESSION_DAYS, PURGE_GRACE_DAYS (3, the API's env overrides it), RAW_MAX_EDGE, THUMB_MAX_EDGE, MAX_UPLOAD_BYTES, STORAGE_BUCKET, storageKeys, isExpired)
 src/lib/supabase.ts        Browser supabase client + isSupabaseConfigured (placeholder-aware)
-src/lib/publicApi.ts       ApiError + public endpoints (NO supabase import)
-src/lib/api.ts             Authed request() + adminApi (uploads, deletes, photoBlob cache); re-exports publicApi
+src/lib/publicApi.ts       ApiError, apiError (Indonesian text for 401/403/404/410/413/415/503, else the server's message)
+                           + public endpoints (NO supabase import)
+src/lib/api.ts             Authed request() + meApi (me, changePassword: API, then signs in again) + platformApi (studios,
+                           studio, createStudio, renameStudio, resetPassword) + adminApi (uploads, deletes, photoBlob /
+                           photoUrl caches, emptied when the signed-in user changes); re-exports publicApi
 src/lib/image.ts           decode, loadImage, resizeToJpeg, prepareUpload, drawCover, composeFrame, detectSlots, toBlob,
                            Crop / CENTER_CROP / MAX_ZOOM / panCrop (per-slot position + zoom)
 src/lib/video.ts           openVideo → VideoReader (engine 'decoder' | 'element': width, height, duration, fps, extract,
@@ -175,31 +235,79 @@ src/lib/flipbookPdf.ts     makeFlipbookPdf → PDF Blob. Sheet layouts in PAPER:
                            to edge, no margins/marks/text (borderless photo print). All: grey cut lines, vertical page
                            numbers in the binding margin, Latin-1 text only
 src/lib/download.ts        downloadBlob(blob, filename)
-src/lib/format.ts          DAY_MS, formatDate, formatDateTime, daysLeft, publicLink
-src/lib/slug.ts            randomSlug(): 10 chars, no look-alike characters
+src/lib/format.ts          formatRupiah ("Rp200.000"), DAY_MS, formatDate, formatDayMonth, formatDayShort ("25 Des"), formatDateTime (all id-ID), daysLeft, publicLink,
+                           appLink(path) (same base as gallery links: the login address in the WhatsApp message)
+                           (VITE_PUBLIC_URL, else the open address)
+src/lib/text.ts            **Every word on screen**, in Indonesian, grouped by screen (`t.sessions.create`, `t.gallery.saveBefore(…)`).
+                           No imports, so the gallery can use it. Also PDF header/instructions and the video/image errors
+src/lib/color.ts           contrast, gradientStops(hex) (brand stops for cobalt, else HSL lightness ±), textOn(accent) (white or
+                           ink, checked on the gradient's worst end), accentText, accentVars(accent|null) (gallery CSS variables)
+src/lib/frames.ts          isPotreka, ownFirst (studio's frames first), FRAME_GROUPS ("Bingkai kamu" / "Bingkai Potreka")
+src/lib/plans.ts           Shared by app AND API (in tsconfig.server.json; no imports): PLANS, PLAN_IDS, TRIAL_DAYS, DUE_DAYS,
+                           PAUSE_DAYS, SESSION_NOTE_AT, SESSION_BLOCK_AT, PAYMENT_METHODS, Deal, Subscription, AccountStatus,
+                           accountStatus, canCreate, canSignIn, dealActive, planLimits, currentPrice, jakartaDay, at4am,
+                           addMonths, isDay, monthStart, paymentPeriod, daysBetween, PlanSummary/planSummary, Payment,
+                           SubscriptionEvent, PlatformStudio
 
-src/components/ui.tsx      Button (primary|secondary|ghost|danger), Spinner, Card, ErrorText, Badge
+src/components/ui.tsx      Button (primary|secondary|ghost|danger, size md 48 px | sm 40 px, pill), Spinner, Card, Field
+                           (label + hint), ErrorText, Badge (active|soon|expired)
+src/components/styles.ts   Class strings: field, fieldSm, label, link
+src/components/Logo.tsx    Mark (three fanned pages with gradients, ids from useId; `onColor` for cobalt backgrounds; `p` = the
+                           outlined "p" on the front page, for every use without the wordmark) + Logo (mark + wordmark "potreka")
+src/components/useStudio.ts useStudio(): the login's studio + setStudio + plan (PlanSummary) + reloadPlan, from AdminLayout's
+                           Outlet context; useAllowed() → {create, flipbook, frame, session} for screens that explain the plan
+src/components/PlanBanner.tsx  One line under the admin header: paused / view only / due / trial ending (5 days) / sessions at
+                           80 % or over the limit
+src/components/statusTone.ts   Badge colour per account status
+src/components/SubscriptionPanel.tsx  Platform: plan line + Catat pembayaran, Ubah paket, Penawaran khusus, Jeda/Lanjutkan,
+                           Perpanjang masa coba, Tangguhkan, Tutup akun (each an inline form), note, payments, history
+src/components/useMedia.ts useMedia(query): live matchMedia (sessions page picks its placeholder by width)
 src/components/useAuth.ts  Supabase session hook (undefined = loading, null = logged out)
-src/components/RequireAuth.tsx, SetupNotice.tsx, AdminLayout.tsx
-src/components/AdminImage.tsx   <img> for admin-only photos (fetched as blob with auth header)
+src/components/RequireAuth.tsx, SetupNotice.tsx
+src/components/useMe.ts    useMe(userId) → [{me, error} | null, reload]: GET /api/me per login
+src/components/PlatformLayout.tsx  Same header as the studio screens with "Platform" for the studio name; Studio + Keluar
+src/components/LoginMessage.tsx    Ready-to-paste WhatsApp message with a login + temporary password, Salin pesan; shown once
+src/components/AdminLayout.tsx  Full-width header (68 px): logo, studio name, Sesi / Bingkai / Studio / Keluar ("Sesi" also
+                                active on a session's page). Phones: `<Mark p />` + studio name + one "Menu" button (four
+                                links don't fit 390 px; the mockup had two).
+                                Loads the studio row (RLS returns only the login's own) and passes it down as Outlet
+                                context; "Login ini belum punya studio" page when there is none
+src/components/DesignOptions.tsx  <option>s for flipbook design selects, in optgroups when the studio has own designs
+src/components/AdminImage.tsx   <img> for admin-only photos (adminApi.photoUrl: blob with auth header → object URL);
+                                `lazy` waits until it is near the screen (session list thumbnails)
 src/components/Uploader.tsx     Drag/drop + picker: images → resize + upload (concurrency 2); a video → onVideo(file)
 src/components/VideoImporter.tsx  Video → pages: preview, fps detection, pages/s select, trim, page design + cover
                                 (`flipbook:design`, `flipbook:cover`), auto/pick mode (`flipbook:rate`, `flipbook:mode`),
                                 extract, review grid, createTake + upload (concurrency 4), then updateTake + MP4 from the
                                 in-memory frames + uploadTakeVideo
-src/components/FlipbookPlayer.tsx Animated page player (preloads, tap = play/pause, slider = flip). No Supabase import (gallery uses it)
-src/components/TakeCard.tsx     Admin take: designed preview (from thumbs), design select, cover toggle/title/subtitle,
-                                "Save design & remake video", Make/Download video, Download GIF, Print PDF (A4/Letter/4R,
+src/components/FlipbookPlayer.tsx Animated page player (preloads, tap = play/pause, slider = flip; `behind` draws e.g. the
+                                tilted page behind the pages only). No Supabase import (gallery uses it)
+src/components/TakeCard.tsx     Admin take, laid out like the mockup: designed preview (from thumbs) with a tilted tomato page
+                                on the left; on the right "n halaman · fps", "Desain: … · sampul: …" + an **Ubah** link that
+                                opens design select, cover toggle/title/subtitle and "Simpan desain dan buat ulang video"
+                                (Batal resets), the video status line, then Cetak PDF (A4/Letter/4R, main action), Buat/Unduh video, Unduh GIF (
                                 `flipbook:paper`; 4R shows a "print borderless" hint), delete. `pageLoader()` prefetches full pages per job
 src/components/Composer.tsx     Frame picker, slot assignment, drag/zoom per slot, live canvas preview, full-res render + upload
 src/components/RouteError.tsx  App error page; auto-reloads once (sessionStorage flag) when a lazy chunk fails to load
 src/components/QrCode.tsx, SessionStatus.tsx
 
-src/pages/Login.tsx, Sessions.tsx (list + create), SessionDetail.tsx (link/QR, 1 photos & video, 2 flipbook takes,
-          3 frame composer, 4 framed results),
-          Templates.tsx (frames list + new frame with auto slot detection), Gallery.tsx (public), NotFound.tsx
+src/pages/Plan.tsx         /admin/paket: plan, status badge, paid/trial/pause date, deal label, sessions bar, own frames, link
+          days, flipbook / colour / brand ("Ada di Paket Studio" when not included). No prices (the login is shared)
+src/pages/FirstPassword.tsx  First sign-in / after a reset: new + repeat password, login-page look, Keluar
+src/pages/PlatformStudios.tsx  /platform: studios (login email, sessions this month, open galleries, last session, "Menunggu
+          sandi baru" badge) + Studio baru form (name, email, temporary password from randomSlug(10), Buat acak)
+src/pages/PlatformStudio.tsx   /platform/studios/:id: login (last sign-in, waiting for password), Atur ulang sandi (new
+          temporary password + message), usage numbers, Ganti nama
+src/pages/Login.tsx, Sessions.tsx (list with a thumbnail per session + create, link days from the studio), SessionDetail.tsx (mockup layout: back
+          link with quiet Ganti nama / Hapus sesi, "Dibuat … · galeri terbuka sampai …", link card (tap the QR = big QR, tap
+          the link = open the gallery, Salin tautan, +30 hari), then plain h2 sections: Foto dan video, Flipbook, Bingkai
+          (composer in a card), Foto berbingkai),
+          Templates.tsx (frames per kind, split into the studio's own and Potreka frames; new frame with auto slot
+          detection; Delete only on own frames), Studio.tsx (studio settings + live gallery preview + password),
+          Gallery.tsx (public, in the studio's look), NotFound.tsx
 
-public/sample-frames/      Sample frames (SVG, transparent holes), listed in SAMPLES in Templates.tsx:
+public/sample-frames/      Sources of the 8 Potreka frames (SVG, transparent holes). Not offered in the app any more (v1.1:
+                           they're Potreka frames every studio already has):
                            classic-strip.svg 600×1800 (4 slots), film-35mm.svg 1200×1800 (3), pastel-party.svg 1200×1800 (6);
                            flipbook designs (kind 'flipbook', 1800×1200, one 16:9 hole, left 300 px = binding margin):
                            flipbook-classic.svg, flipbook-pastel.svg, flipbook-film.svg (dark, opaque sprockets),
@@ -215,23 +323,45 @@ public/sample-frames/      Sample frames (SVG, transparent holes), listed in SAM
 ## 5. Data model (Supabase)
 
 ```
-sessions  id uuid PK, slug text UNIQUE, name text, created_at, expires_at (default now()+10d), purged_at nullable
-templates id uuid PK, kind 'photo'|'flipbook', name, width int, height int, overlay_key text, slots jsonb [{x,y,w,h}], created_at
+studios       id uuid PK, name, logo_key, accent, whatsapp, session_days int (default 10, 1–90), created_at
+studio_logins user_id PK → auth.users ON DELETE CASCADE, studio_id UNIQUE → studios ON DELETE CASCADE,
+              must_change_password bool (default true), created_at        (one login per studio; platform admin has none)
+sessions  id uuid PK, studio_id → studios ON DELETE RESTRICT (default my_studio_id()), slug text UNIQUE, name text,
+          created_at, expires_at (default now()+10d), purged_at nullable
+templates id uuid PK, studio_id → studios ON DELETE CASCADE | null (= Potreka frame, every studio can use it),
+          kind 'photo'|'flipbook', name, width int, height int, overlay_key text, slots jsonb [{x,y,w,h}], created_at
 takes     id uuid PK, session_id → sessions ON DELETE CASCADE, fps numeric (actual pages/s), source_name,
           design_template_id → templates ON DELETE SET NULL, cover jsonb {enabled,title,subtitle} | null,
           video_key text | null (rendered MP4), created_at
 photos    id uuid PK, session_id → sessions ON DELETE CASCADE, kind 'raw'|'framed'|'frame', storage_key, thumb_key,
           width, height, template_id → templates ON DELETE SET NULL,
           take_id → takes ON DELETE CASCADE + frame_index (page order, 0-based): only for kind 'frame', created_at
+subscriptions  studio_id PK → studios ON DELETE CASCADE, plan 'starter'|'studio'|'pro', cycle 'month'|'year', price_idr
+          (saved per studio), trial_ends_at, paid_until, paused_at, pause_until, suspended_at, cancelled_at,
+          overrides jsonb (Deal), note, created_at        (made by trigger `studios_start_trial`: 14-day trial, 04:00 Jakarta)
+payments  id, studio_id, amount_idr, method 'qris'|'transfer'|'cash'|'other', reference, period_from, period_to, paid_at,
+          recorded_by (platform admin email)
+subscription_events  id, studio_id, action (update|payment|pause|resume|suspend|unsuspend|close|reopen), details jsonb,
+          actor, created_at
 ```
 
 Session state is derived, not stored: **expired** = `purged_at IS NOT NULL OR expires_at <= now()` (`isExpired()`).
 `purged_at` set = files are gone; UI disables extend/upload.
 
-**RLS**: `authenticated` has full access to `sessions` and `templates`, **select only** on `photos` and `takes`
-(takes and their frames are written by the API).
-`anon` has nothing. The API uses the service role. Because "authenticated == staff", **public sign-ups must be
-disabled** in Supabase; `ADMIN_EMAILS` is an extra allowlist enforced by the API only (not by RLS).
+**Access (v1.1)**: table rights are revoked from `anon`/`authenticated`, then `authenticated` gets only `select` on the six
+app tables (since phase 5 sessions are created, renamed and extended through the API too, so the plan applies; before that
+logins could insert/update a session's name and expiry). The three plan tables get **no rights and no policies**: a studio
+could otherwise raise its own plan; it sees a summary from `GET /api/admin/plan`. Policies narrow reads to the login's studio:
+`studios`/`sessions` by id, `studio_logins` by `auth.uid()`, `templates` = own + Potreka (and nothing for a login without
+a studio), `photos`/`takes` through their session. The platform admin and stray logins see nothing. Everything else is
+written by the API (service role) after the router's ownership check. **Public sign-ups must stay off**: logins are
+created with their `studio_logins` row by the platform admin (`POST /api/platform/studios`, all or nothing: the login and
+studio are deleted again if a step fails).
+Functions (service role only): `sign_out_everywhere(uid)` and `studio_usage(since)` (per studio: sessions total / since /
+open, last session, own frames; one query instead of reading rows, which the API caps at 1000). **Re-run `schema.sql`** on any
+project set up before 2026-12-29.
+Triggers: `keep_session_studio` (studio_id can't change), `check_frame_studio` on photos/takes (frame must be Potreka or
+the session's studio).
 
 Schema changes: edit `supabase/schema.sql` keeping it **idempotent** (`if not exists`, `drop policy if exists`),
 update types in `src/lib/shared.ts`, and note in both docs that the SQL must be re-run.
@@ -241,6 +371,8 @@ update types in `src/lib/shared.ts`, and note in both docs that the SQL must be 
 sessions/{sessionId}/{raw|framed|frame}/{photoId}.jpg
 sessions/{sessionId}/{raw|framed|frame}/{photoId}_thumb.jpg
 templates/{templateId}.png
+studios/{studioId}/logo-{8 random chars}.png     (studio logo: a new name per upload so caches never show the old one;
+                                                  the old file is deleted after the row points at the new one)
 sessions/{sessionId}/frame/{takeId}.mp4          (rendered flipbook video, overwritten on re-render)
 ```
 Same keys in R2 and Supabase. Deleting a session = `store.list('sessions/{id}/')` (all kinds, recursive: R2 lists by
@@ -254,7 +386,7 @@ An older schema had `photos.r2_key`; `schema.sql` renames it to `storage_key` if
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/health` | none | `{ok, error?}`; 503 if env missing |
-| GET | `/api/public/sessions/:slug` | none | `PublicSession`: `{status:'ok', name, expires_at, photos[] (incl. take_id, frame_index), takes: PublicTake[] ({id, fps, cover, design: {id,width,height,slots}|null, has_video})}` or `{status:'expired', …}`; 404 unknown |
+| GET | `/api/public/sessions/:slug` | none | `PublicSession`: `{status:'ok', name, expires_at, studio: {name, accent, whatsapp, logo (URL)|null}, photos[] (incl. take_id, frame_index), takes: PublicTake[] ({id, fps, cover, design: {id,width,height,slots}|null, has_video})}` or `{status:'expired', name, expires_at, studio}`; 404 unknown |
 | GET | `/api/public/photos/:id/:variant(full\|thumb)[?download=1]` | none | Streams from storage; **410 if expired** |
 | GET | `/api/templates/:id/overlay` | none | Frame PNG (needed same-origin for canvas) |
 | GET | `/api/admin/photos/:id/:variant` | staff | Same as public but ignores expiry |
@@ -269,14 +401,37 @@ An older schema had `photos.r2_key`; `schema.sql` renames it to `storage_key` if
 | DELETE | `/api/admin/sessions/:id` | staff | Session folders + row (photos cascade) |
 | POST | `/api/admin/templates` | staff | multipart `overlay` (image/png), `name`, `width`, `height`, `slots` (JSON, 1–20) |
 | DELETE | `/api/admin/templates/:id` | staff | Overlay file + row (framed photos keep, `template_id` → null) |
-| POST | `/api/admin/purge` | staff | Run cleanup now → `{purged}` |
+| PATCH | `/api/admin/studio` | staff | JSON `{name? (1–60), accent?: '#rrggbb'|null, whatsapp? ('' = none, 08… → 628…), session_days? (1–90)}` → studio row. Always the login's own studio: there's no id in the path and an `id` in the body is ignored |
+| PUT | `/api/admin/studio/logo` | staff | multipart `logo` (image/png, made in the browser) → studio row; old logo file deleted |
+| DELETE | `/api/admin/studio/logo` | staff | Logo file + `logo_key` → null → studio row |
+| GET | `/api/public/studios/:id/logo[?v=…]` | none | The studio logo (also on expired galleries); 404 without one. `v` is only for cache busting |
+| POST | `/api/admin/sessions` | staff, needs `session` | JSON `{name}` (≤120, may be empty) → 201 session; slug made by the server; link = min(studio's `session_days`, plan's link days) |
+| PATCH | `/api/admin/sessions/:id` | staff | JSON `{name?, extend?: true}` → session; extend = `max(now, expires_at) + 30 days`, 410 if purged. Allowed in view only |
+| GET | `/api/admin/plan` | staff | `PlanSummary` (plan, status, trial/paid/pause dates, deal label + end, limits, usage this month). No prices |
+| GET | `/api/me` | login | `Me` `{email, platform, studio_id, must_change_password, blocked: 'closed'|'suspended'|null}` for any signed-in login |
+| POST | `/api/me/password` | login | JSON `{password}` (8–72) → own password; clears `must_change_password`; signs out every device |
+| GET | `/api/platform/studios` | platform | `PlatformStudio[]`: studio + login `{email, last_sign_in_at, must_change_password}` + usage (`sessions_month` = since the 1st in Jakarta time) |
+| POST | `/api/platform/studios` | platform | JSON `{name, email, password}` → 201 `PlatformStudio`; creates the confirmed login + studio + `studio_logins` (must change); 409 if the email exists |
+| GET | `/api/platform/studios/:id` | platform | One `PlatformStudio`; 404 unknown |
+| PATCH | `/api/platform/studios/:id` | platform | JSON `{name}` → `PlatformStudio` |
+| POST | `/api/platform/studios/:id/password` | platform | JSON `{password}` = new temporary one; sets `must_change_password`, signs the studio out everywhere; 404 without a login |
+| PATCH | `/api/platform/studios/:id/subscription` | platform | JSON `{plan?, cycle?, price_idr?, overrides? (Deal; until as YYYY-MM-DD; {} clears), trial_ends_at? (YYYY-MM-DD|null), note?}`; a new plan/cycle without `price_idr` takes that plan's price. Logged |
+| POST | `/api/platform/studios/:id/payments` | platform | JSON `{amount_idr, method, reference?, periods? (1–12)}` → payment row, `paid_until` = `paymentPeriod()` end. Logged |
+| POST | `/api/platform/studios/:id/pause` | platform | JSON `{until: YYYY-MM-DD}`; only when active (409 in trial/due); 14–90 days; ≤ 90 days in 12 months (from the history); paid date moves by the pause |
+| POST | `/api/platform/studios/:id/(resume\|suspend\|unsuspend\|close\|reopen)` | platform | Resume gives unused pause days back. 409 when it doesn't apply. Logged |
+| POST | `/api/admin/purge` | platform | Run cleanup now (all studios) → `{purged}` |
 | GET | `/api/cron/purge` | `Authorization: Bearer $CRON_SECRET` | Vercel Cron entry → `{purged}`; 401 if the secret is missing or wrong |
 
 Conventions:
-- Routes are a table of `[method, regex, admin, handler]`. Add new routes there; IDs match `([0-9a-f-]{36})`.
+- Routes are a table of `[method, regex, access, handler, owns?, needs?]` (`needs`: the plan check, see §3). Add new routes there; IDs match `([0-9a-f-]{36})`.
+  `access`: `public`, `login` (any signed-in login, its own account only; handler gets `user`), `studio` (a studio login
+  that chose its own password; handler gets `studioId` and `asUser`) or `platform` (`PLATFORM_ADMIN_EMAILS`). A studio route that takes an id in the path **must** set `owns` (`sessions` | `takes` |
+  `photos` | `templates`): the router checks it with the login's token, 404 otherwise. Ids in the body (frames) are
+  checked with `checkFrame(asUser, …)`: own or Potreka, right kind. Potreka frames can't be deleted (403).
 - Throw `new HttpError(status, message)` for expected errors; anything else → 500 with the message. Responses are JSON `{error}`.
-- "staff" = valid Supabase access token in `Authorization: Bearer …` (checked with `auth.getUser`) and, if
-  `ADMIN_EMAILS` is set, email in that list.
+- "staff" in the table = a **studio login**: valid Supabase access token in `Authorization: Bearer …` (`auth.getUser`)
+  with a `studio_logins` row (403 "not linked to a studio" otherwise; the platform admin gets 403 on studio routes too) and
+  no temporary password (403 "Choose your own password first").
 - Every `/api` route except `/api/health` returns 503 with a clear message if Supabase env is missing/placeholder.
 - When writing files + DB together, remove the uploaded files if anything fails (see `uploadPhoto`, `createTemplate`).
 - Storage: handlers get `store: Storage` (from `createStorage(env, sb, STORAGE_BUCKET)`) next to `sb`; all file access goes
@@ -319,7 +474,8 @@ the decoder, including from Safari on the phone itself.
 - **Print PDF**: full pages → `renderPrintPage` (900×600 JPEG q0.9) → 3×2 in cells. 72 pages + cover = 8 A4 sheets, ~4 MB,
   <1 s. **4R** (added 2026-11-10 on request): 6×4 in photo paper = exactly 4 pages, so no margins: meant for borderless
   photo printers (dye-sub/inkjet "borderless"); if a printer enlarges borderless prints, the outer ~1 mm can be lost
-  (designs keep decorations off the edges). 48 pages + cover = 13 sheets (verified: 6.00×4.00 in, cover/1/2/3 on sheet 1). Fonts on the cover use the page's loaded web fonts (Fraunces/Inter; `document.fonts.load` first).
+  (designs keep decorations off the edges). 48 pages + cover = 13 sheets (verified: 6.00×4.00 in, cover/1/2/3 on sheet 1). Fonts on the cover use the page's loaded web fonts (Bricolage Grotesque 800 title / Figtree 600 subtitle since phase 3,
+  was Fraunces/Inter; `document.fonts.load` first).
 - **Download GIF**: same pages/design/cover as the video, 720 px, not stored. 48 pages + cover ≈ 2.8 MB in ~5 s.
 - With a design, the video shows the whole printed page (incl. the binding margin), so it looks like the physical page.
 
@@ -328,6 +484,8 @@ Upload PNG/SVG/WebP → rasterised to PNG at natural size → `detectSlots()` fi
 regions (alpha < 32) on a ≤600px downscale, drops regions < 0.5% of area, pads boxes by one sample, sorts in
 reading order → admin can edit x/y/w/h or remove slots → `adminApi.createTemplate`.
 SVG frames **must have `width`/`height` attributes**. Frames should be designed at print size (300 DPI).
+v1.1: a new frame belongs to the studio. The page lists **Your frames** and **Potreka frames** (studio_id null, read-only)
+per kind. Composer and design selects show the studio's own first (default choice), labelled only when it has some.
 
 ### Compose (`Composer.tsx`)
 `slots` = one photo id (or null) per template slot. Click a slot to select it, click a photo to assign it (it then jumps to the next empty slot).
@@ -345,12 +503,21 @@ The preview is sized by **width** (`min(560 px tall equivalent, 100%)`) and the 
 1200×1800 frame no longer sticks out at 390 px.
 
 ### Admin images
-`<img>` can't send auth headers, so admin photos are fetched via `adminApi.photoBlob()` (promise cache per page load)
-and shown as object URLs (`AdminImage`). Full-size blobs are only fetched when needed (compose / Save button).
+`<img>` can't send auth headers, so admin photos are fetched via `adminApi.photoBlob()` (promise cache) and shown as
+object URLs (`adminApi.photoUrl`, `AdminImage`). Both caches are emptied (URLs revoked) as soon as the signed-in user
+changes (`onAuthStateChange`), so a logout or another login on a shared studio PC can't show the previous studio's photos
+(verified: an old blob URL no longer loads after logout). Full-size blobs are only fetched when needed (compose / Save button).
 Never pre-load full images for grids.
 
 ### Public gallery (`Gallery.tsx`)
-States: loading / 404 "Link not found" / error / expired / empty ("photos are on their way") / ok.
+**The studio's brand, not Potreka's** (v1.1 phase 3): the studio logo (or its name in its colour), its accent on the main
+buttons and on the tilted page behind the flipbook, and only a small "Dibuat dengan Potreka" footer. `Shell` sets the CSS
+variables from `accentVars()`: `--accent-from/-to` (the colour's gradient), `--on-accent` (`textOn`: dark text when the
+gradient is too light), `--accent-text` and `--page-from/-to`; no accent = Potreka cobalt (+ tomato page). The studio
+settings preview uses the same function, so it matches the gallery. Order: studio, session name, "Simpan foto dan videonya sebelum 7 Januari", flipbooks, framed,
+all photos, **Simpan semua foto** at the bottom (as in the approved mockup). Expired: "Galeri ini sudah ditutup" + a
+**Chat studio di WhatsApp** button (`wa.me/<number>?text=…`) when the studio set a number.
+States: loading / 404 "Tautan tidak ditemukan" / error / expired / empty ("Fotonya sedang disiapkan") / ok.
 Flipbook takes come first: the stored **MP4** (`<video autoplay loop muted playsinline>`) + **Save video** (phones: fetch, then a
 second tap opens the share sheet; computers: `?download=1`). If no video was rendered yet: `FlipbookPlayer` over the
 plain thumbs, without a save button. **Save GIF** (always shown) builds the GIF on the device from the thumbs + the take's
@@ -365,26 +532,81 @@ that fetch fails, get the **Download** link (`?download=1`).
 (share needs a fresh user gesture); otherwise zip with `fflate.zipSync(level 0)` and download.
 
 ### Sessions
-Create inserts `{slug: randomSlug(), name, expires_at: now + SESSION_DAYS}` directly via supabase-js.
+Create goes through `adminApi.createSession(name)` (the API makes the slug and caps the link by the plan), then `reloadPlan()`
+for the usage numbers. The form is disabled with a note when the plan doesn't allow a new session (view only/paused, or 2× the
+monthly limit). Rename and +30 days on the session page go through `PATCH /api/admin/sessions/:id`. A view-only or paused
+studio sees a note instead of the uploader and the frame composer; a plan without flipbooks turns a dropped video into the
+"Flipbook ada di Paket Studio" message. The frames page hides the upload button at the own-frame limit and disables the
+flipbook-design option without flipbooks. Studio settings disable the colour fields without the plan's colour (the saved one is
+kept and not sent) and cap link days at the plan's maximum; the preview hides the Potreka footer on Pro.
+The list shows the first raw photo of each session (`first:photos(id)` with a referenced-table limit), loaded lazily.
+Layout from the mockups (2026-12-29): desktop = create form in a card + one list card, rows "28 Des 2026 · 8 foto · 1 flipbook"
+(`takes(count)`) with the status badge, an ended session adds "file dihapus <expiry + PURGE_GRACE_DAYS>"; phones = input +
+full-width button with no card, rows as separate cards with "8 foto · 1 flipbook · 9 hari lagi" and no badge. The search box
+appears only from `SEARCH_FROM` (12) sessions: the mockups have none and a short list doesn't need it.
+
+### Studio settings (`Studio.tsx`, `/admin/studio`)
+Logo (PNG/JPEG/WebP → PNG ≤ 512 px in the browser, uploaded at once; Hapus logo), name, colour (picker + `#rrggbb`, empty =
+Potreka cobalt), WhatsApp (08… stored as 628…, `normalizeWhatsapp` on both sides), link days (1–90, for new sessions), and a
+password change (`meApi.changePassword`: through the API so the studio's other devices are signed out). The preview on the right is a small copy of the gallery that follows the fields
+while typing. Saved through the API (`PATCH /api/admin/studio`), never directly: logins have no write rights on `studios`.
 Extend: `max(now, expires_at) + 30 days`. Rename via `window.prompt`. Delete via the API.
+
+### Platform admin (`/platform`, v1.1 phase 4)
+Only for logins in `PLATFORM_ADMIN_EMAILS` (they have no studio; `/admin` sends them here, and studio logins opening
+`/platform` go back to `/admin`). Built in the brand style without a FigCraft mockup. **Studio baru**: name, email, temporary
+password (10 characters from the slug alphabet, editable, **Buat acak**) → the list gains the studio with a "Menunggu sandi
+baru" badge and a WhatsApp message (`t.platform.message`, login address from `appLink('/login')`) with **Salin pesan**; the
+password isn't stored or shown again. Studio page: **Atur ulang sandi** (confirm → new temporary password + message), **Ganti
+nama** (`window.prompt`), usage.
+Phase 5: the list shows plan, status badge, paid/trial date and "36 dari 150 sesi", and above it **Perlu dibayar minggu ini**
+(paid date within 7 days or due, trial ending within 7 days) with a **Kirim pengingat** WhatsApp link (`wa.me/<studio number>`
+with a ready message; "Studio belum mengisi nomor WhatsApp" otherwise). The studio page adds `SubscriptionPanel`: record a
+payment (periods select shows the period it covers; amount = price now × periods), change plan/cycle/price, custom deal (label,
+price, sessions, own frames or unlimited, link days, three feature selects "Ikut paket / Ya / Tidak", end date; Hapus
+penawaran), pause (date input limited to 14–90 days, rules shown; only when active), resume, extend trial, suspend / close (with
+confirms), an internal note, payments and history.
 
 ---
 
 ## 8. Conventions
 
-- **pnpm only.** Scripts: `pnpm dev | build | typecheck | lint | preview`. Deploys happen by pushing to `main` (Vercel Git integration).
+- **pnpm only.** Scripts: `pnpm dev | build | typecheck | lint | preview | test:plans | test:isolation`. Deploys happen by pushing to `main` (Vercel Git integration).
   Adding deps: `pnpm add` / `pnpm add -D`. If a new dep needs a build script, approve it with
   `pnpm approve-builds <pkg> -y` (writes `allowBuilds` in `pnpm-workspace.yaml`).
 - **React Compiler is on**: don't add `useMemo`/`useCallback`/`memo` for performance. Plain `useState` + `useEffect`
   data loading; no global state library. Keep effects cancel-safe (`let alive = true` pattern).
-- **Styling**: Tailwind utility classes, stone palette, `font-display` (Fraunces) for headings. Reuse `ui.tsx` primitives
-  before writing new button/card styles. The gallery is **mobile-first**. The admin is laid out for the studio PC but
+- **Look: brand B "Lembar demi Lembar"** (approved 2026-12-28; design file `ArtCraft/Agents/FigCraft/Potreka/Potreka-Brand.figcraft`,
+  outside the repo). Tokens in `index.css`: `cobalt` #2140B8 (actions, links), `tomato` #E4472B (shapes only, never small text),
+  `ink`, `paper` #F6F6F3 (page), `muted` #5A5A5A (secondary text), `line`, `field` (input borders), `cobalt-tint`, `quiet`,
+  `danger`, `hover` #EEF1FB. Fonts: **Figtree** body, **Bricolage Grotesque** (`font-display`, 700/800) headings.
+  **Gradients** (2026-12-29, on request): every coloured surface and the logo pages get a subtle gradient, lighter top-left,
+  darker bottom-right (cobalt #2E4FD0→#1A33A3, tomato #EC5634→#D53A20, ink #2E2E2E→#0B0B0B, light page #FFFFFF→#E4E4DE):
+  utilities `bg-cobalt-gradient(-dark)`, `bg-tomato-gradient`, `bg-accent-gradient`, `bg-page-gradient` in `index.css`.
+  Text, links, thin lines and progress bars stay flat. A studio's colour gets the same treatment (`accentVars`).
+  **Hover on white surfaces uses `hover`, never `paper`**: paper is the page colour, so a hovered row or white button melted
+  into the page. **The mark without the wordmark always carries the "p"** (`<Mark p />`, `public/favicon.svg`); next to the
+  word "potreka" (header logo, "Dibuat dengan Potreka" footer) it doesn't. Pill buttons, cards radius 12
+  with a 1 px `line` ring, inputs 48 px. One tilted page (`rotate-3`, i.e. clockwise as in the mockups, tomato or the studio
+  colour) behind the main card of a screen, no more.
+  **The approved FigCraft mockups are the reference for layout** (Login · phone, Sessions · desktop/phone, Session detail ·
+  desktop, Gallery · phone, Gallery · expired): Wahyu said the first build didn't look like them (2026-12-29), so each
+  screen was rebuilt from the mockup's own measurements and compared side by side (see §10). No kickers above headings, no icon tiles, no exclamation marks.
+- **Text**: every word on screen comes from `src/lib/text.ts` (Indonesian, "kamu" to customers, short staff commands).
+  Never hard-code a label in a component. Server error messages stay English; `apiError` swaps in Indonesian for the
+  statuses people can actually hit.
+- **impeccable** (design anti-pattern checker, 2026-12-28: 0 findings on 8 pages): run it on the *rendered* pages, it only
+  regex-matches TSX source. Public pages: `DO_NOT_TRACK=1 IMPECCABLE_OFFLINE=1 IMPECCABLE_NO_UPDATE_CHECK=1 pnpm dlx
+  impeccable@4.13.21 detect --json --viewport 390x900 http://localhost:5199/s/<slug>`; admin pages: log in in a headless
+  Chrome with a debugging port and use `--cdp <port>` on each page.
+- **Styling**: Tailwind utility classes with the tokens above. Reuse `ui.tsx` / `styles.ts` before writing new button,
+  card or field styles. The gallery is **mobile-first**. The admin is laid out for the studio PC but
   **must also work on a phone** (staff upload straight from an iPhone; 2026-11-10). Rules:
   - Check new admin UI at **390 px**: nothing may stick out (iOS then zooms the whole page out). Grid/flex children that
     hold inputs or button rows need `min-w-0`; fixed sizes need a phone variant (e.g. `w-16 sm:w-20`).
   - No hover-only controls: pair `group-hover:` with `pointer-coarse:` (photo Save/Delete buttons).
   - Form fields are 16 px on touch screens (`index.css`, `@media (pointer: coarse)`), otherwise iPhone Safari zooms in on focus.
-  - Touch wording via `pointer-coarse:` ("Tap to choose…" instead of "Drop … or click").
+  - Touch wording via `pointer-coarse:` ("Ketuk untuk memilih…" instead of "Taruh … atau klik").
 - **Types shared with the API go in `src/lib/shared.ts`** (it's included in `tsconfig.server.json`). It must stay
   free of DOM/browser APIs and imports.
 - `tsconfig` is split: `tsconfig.app.json` (src), `tsconfig.server.json` (server/app.ts, api/, shared.ts),
@@ -399,15 +621,26 @@ Extend: `max(now, expires_at) + 30 days`. Rename via `window.prompt`. Delete via
 
 ## 9. Env & config
 
+**During the v1.1 build (since 2026-12-28, see `docs/potreka-v1.1-plan.md`)** the local `.env` points at the new Supabase
+project `potreka` (org Crelog Studios) and the R2 bucket `potreka`, which hold made-up data only (8 built-in frames copied from
+live with the same IDs, 3 demo sessions). The live keys are in `.env.live.local` (ignored by git via `*.local`; Vite only loads it
+with `--mode live`, so it's never picked up by accident). Never point `.env` at live while building, and never run test
+scripts against `.env.live.local`. From launch day the new project and bucket are production and the old pair becomes the test
+pair (plan §8).
+
 `.env` (gitignored) holds everything. Vite exposes only `VITE_*` to the browser bundle; the dev middleware reads **all** keys
 with `loadEnv(mode, root, '')` on every request. On Vercel, the same keys are set in Project → Settings → Environment
 Variables (`VITE_*` are read at **build** time, so changing them needs a redeploy; the rest are read at runtime via `process.env`).
 
 | Key | Side | Notes |
 | --- | --- | --- |
+| `VITE_PUBLIC_URL` | browser | Optional. Address in gallery links and QR codes (e.g. the live domain), so links made on a preview or old address still point at the live site. Unset = the address the admin is open on. Set it on **Production only** (build time) |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | browser | URL `https://ggdwsnufmpcrcmdcpegz.supabase.co`. Key = **publishable** key `sb_publishable_…` (Settings → API Keys). Placeholders (`YOUR-PROJECT`, `your-…`) are treated as "not configured" → `SetupNotice` |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | API | Key = **secret** key `sb_secret_…` (Settings → API Keys). **Never** prefix with `VITE_` |
-| `ADMIN_EMAILS` | API | Optional comma-separated allowlist |
+| `PLATFORM_ADMIN_EMAILS` | API | Comma-separated platform admin logins (Potreka staff, no studio). Replaces v1.0's `ADMIN_EMAILS` |
+| `VITE_SUPABASE_ANON_KEY` | API too | The API also uses the publishable key, with a login's token, so RLS applies to its ownership checks (503 if missing) |
+| `DATABASE_URL` | scripts only | Postgres **session pooler** string of the *test-marked* project (`aws-1-ap-northeast-1.pooler.supabase.com`, user `postgres.<ref>`; the direct `db.<ref>` host is IPv6-only and doesn't resolve here). Runs `schema.sql` from the Mac. **Never on Vercel, never `VITE_`** |
+| `ISOLATION_TEST_PROJECT` | scripts only | Project ref of a test project; `pnpm test:isolation` refuses unless it matches `SUPABASE_URL`. Never on Vercel |
 | `CRON_SECRET` | API | Random 16+ letters/digits. Vercel Cron sends `Authorization: Bearer <it>`; without it `/api/cron/purge` always returns 401 |
 | `PURGE_GRACE_DAYS` | API | Optional, default 3 |
 | `STORAGE_PROVIDER` | API | `r2` or `supabase` (default). Switch to `r2` only after `pnpm migrate:r2` |
@@ -436,6 +669,44 @@ Always run before saying a change is done:
 ```bash
 pnpm typecheck && pnpm lint && pnpm build
 ```
+After any change to `schema.sql`, `server/app.ts` routes or auth: `pnpm test:isolation` (test project only, ~1 min).
+Phase 1 browser check (2026-12-28, 14 checks at 390 px): log in as each demo studio through the form, own sessions only,
+photos load, new session lands in the login's studio, B can't open A's session by URL, a login without a studio gets the
+notice. Demo logins of the test project are in `.demo-logins.local` (git-ignored). Since the launch rehearsals (2026-12-29)
+the project holds only the made-up "Studio Satu (gladi)", its login and the platform admin; demo studios A and B are gone.
+Launch rehearsals (2026-12-29, twice): reset the new project (keeps the Potreka frames), `schema.sql`, studio #1, then
+`pnpm copy:potreka` from live: 18 sessions, 299 photo rows, 598 files / 79.5 MB in ~80 s, `--check` clean; all 18 galleries
+answer the same on the live site and on a dev server on the new project, 125/125 photos byte-identical, old `/s/<slug>` links
+work, studio #1's login must choose a password, the platform admin sees its 18 sessions. The real data was wiped again after.
+Phase 2 browser check (2026-12-28, 14 checks at 390 px, dev server with `--mode` + a temp `.env.<mode>.local` holding
+VITE_PUBLIC_URL): header name per studio, frames split with Delete only on own, own frame chosen first in the composer,
+grouped design select, link uses VITE_PUBLIC_URL, a blob URL stops loading after logout, B doesn't see A's frames.
+Demo studio A has its own frame "Strip Studio A" and design "Halaman Studio A".
+Phase 5 (2026-12-29): `pnpm test:plans` 34 checks; `pnpm test:isolation` 194 (+74: logins can't write sessions or read/write the
+plan tables, a new studio's trial, sessions through the API with the plan's link cap, view only / paused / due / Starter / deal /
+session limit at 2× / Pro / suspended / closed, the gallery's colour and footer by plan, payments, pause rules incl. the
+90-days-a-year limit, plan and deal changes). Removing the router's `needs` check makes 8 fail (verified); since then the
+test's cleanup also deletes every session of its studios, so a broken API can't leave studios behind.
+Phase 4 (2026-12-29): `pnpm test:isolation` gained 39 checks (every platform route refuses studio, no-studio and anonymous
+callers; create, 409, all-or-nothing, temporary password blocks studio routes, own password, old token signed out, reset,
+rename, 404s). Removing the temporary-password rule in `loginStudio()` makes 2 of them fail (verified). Browser check, 23
+checks at 390 px + 1280: platform admin lands on /platform, create a studio → message with the temporary password, the new
+login gets only the password step, mismatch refused, then the studio screens; settings password change keeps this device
+signed in; reset → password step again; /admin ↔ /platform redirects. The demo platform admin is `platform@example.com`.
+Phase 3 browser check (2026-12-28, 32 checks at 390 px + screenshots at 390/1280, script in the scratchpad): Indonesian on
+every screen, brand fonts load, paper background, phone menu, lazy row thumbnails, every page fits 390 px, studio settings
+preview follows the colour (dark text on #f5d000), save + logo upload, the gallery shows the logo and the studio colour, the
+expired gallery's WhatsApp link (`wa.me/628…`), unknown link; demo studio A is put back afterwards. `pnpm test:isolation`
+gained 15 checks for studio settings (own studio only, body `id` ignored, validation, logo file under `studios/{id}/`,
+each gallery shows its own studio, logo removal deletes the file).
+Gradient + "p" check (2026-12-29, 10 checks): cobalt gradient on the main button, hovered session row differs from the page,
+header mark uses its gradient without a "p", the 404 mark has the "p", preview with #f5d000 → yellow gradient + dark text and
+#0e7c66 → white text, gallery button + tomato page gradients, footer mark without "p"; phase 3 check still 32/32, impeccable 0.
+Mockup match (2026-12-29): export each mockup frame from FigCraft at 1×, screenshot the same page at the same size (DPR 1,
+demo studio A) and put them side by side; read positions from the mockup layers (`get_node`) and measure rows with PIL where
+it matters (login logo/title now within 1 px). After it: phase 3 check 32/32 (two checks updated for intended changes: no
+subtitle on the phone list, "Simpan semua foto" is outlined), gradient check 11/11 (+ the phone header mark has the "p"),
+impeccable 0 on all 7 pages.
 Smoke test the API: `pnpm dev`, then `curl localhost:<port>/api/health` (`{"ok":true}`, or 503 "Missing env" without keys),
 `/api/nope` (404 JSON), `/api/cron/purge` without the secret (401). `/s/anything` must return the SPA HTML.
 

@@ -1,15 +1,65 @@
 @import "tailwindcss";
 
+/* Potreka brand B "Lembar demi Lembar" (design file: ArtCraft/Agents/FigCraft/Potreka, outside the repo) */
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Figtree", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Bricolage Grotesque", "Figtree", ui-sans-serif, system-ui, sans-serif;
+
+  --color-cobalt: #2140b8; /* actions and links: white text on it is 8.4:1 */
+  --color-cobalt-dark: #1a3395;
+  --color-cobalt-from: #2e4fd0; /* gradient stops: lighter top-left, darker bottom-right; white text 6.7:1 or better */
+  --color-cobalt-to: #1a33a3;
+  --color-hover: #eef1fb; /* hover on white surfaces: never the page colour, or the item melts into the page */
+  --color-cobalt-tint: #e6eaf8; /* selected items, active badge */
+  --color-tomato: #e4472b; /* shapes only, never small text */
+  --color-tomato-from: #ec5634;
+  --color-tomato-to: #d53a20;
+  --color-ink: #151515;
+  --color-paper: #f6f6f3; /* page background */
+  --color-muted: #5a5a5a; /* secondary text: 6.4:1 on paper */
+  --color-subtle: #6b6b6b; /* placeholders */
+  --color-line: #dededa; /* card borders, dividers */
+  --color-field: #8a8a86; /* input borders: 3:1 or better */
+  --color-quiet: #edede9; /* expired badge, empty boxes */
+  --color-danger: #b3301a;
+  --color-danger-tint: #fbeae6;
+  --color-warn-tint: #fdf3dc;
+  --color-warn: #7a5300;
 }
 
 html,
 body {
-  background: var(--color-stone-50);
-  color: var(--color-stone-900);
+  background: var(--color-paper);
+  color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
+}
+
+/* Coloured surfaces (main buttons, tilted pages) get a subtle gradient; text and lines stay flat (brand guide) */
+@utility bg-cobalt-gradient {
+  background-image: linear-gradient(to bottom right, var(--color-cobalt-from), var(--color-cobalt-to));
+}
+@utility bg-cobalt-gradient-dark {
+  background-image: linear-gradient(to bottom right, #2645c4, #142a8c);
+}
+@utility bg-tomato-gradient {
+  background-image: linear-gradient(to bottom right, var(--color-tomato-from), var(--color-tomato-to));
+}
+/* The studio's colour in the gallery, from accentVars() */
+@utility bg-accent-gradient {
+  background-image: linear-gradient(to bottom right, var(--accent-from), var(--accent-to));
+}
+@utility bg-page-gradient {
+  background-image: linear-gradient(to bottom right, var(--page-from), var(--page-to));
+}
+
+/* No single word left alone on the last line of a paragraph. Only the wrap *style*: the text-wrap
+   shorthand also resets the wrap mode, and as an unlayered rule it beat Tailwind's truncate. */
+p {
+  text-wrap-style: pretty;
+}
+
+::placeholder {
+  color: var(--color-subtle);
 }
 
 /* iPhone Safari zooms the page in when a field with text under 16px gets focus. Touch screens get 16px. */
@@ -25,10 +75,10 @@ body {
 .checker {
   background-color: #fff;
   background-image:
-    linear-gradient(45deg, #e7e5e4 25%, transparent 25%),
-    linear-gradient(-45deg, #e7e5e4 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #e7e5e4 75%),
-    linear-gradient(-45deg, transparent 75%, #e7e5e4 75%);
+    linear-gradient(45deg, #e7e7e3 25%, transparent 25%),
+    linear-gradient(-45deg, #e7e7e3 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e7e7e3 75%),
+    linear-gradient(-45deg, transparent 75%, #e7e7e3 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }

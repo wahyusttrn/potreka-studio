@@ -1,5 +1,6 @@
 // Browser-side image work: resizing uploads, composing frames, detecting frame holes.
 import { RAW_MAX_EDGE, THUMB_MAX_EDGE, type Slot } from './shared'
+import { t } from './text'
 
 /** Decode a file/blob, honouring EXIF rotation from the camera. */
 export function decode(source: Blob): Promise<ImageBitmap> {
@@ -11,7 +12,7 @@ export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error(`Could not load image ${src}`))
+    img.onerror = () => reject(new Error(t.video.imageFailed))
     img.src = src
   })
 }

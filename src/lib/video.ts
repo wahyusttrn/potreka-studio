@@ -9,11 +9,11 @@
 //   frame rate measured by playing ½ s, one seek per frame.
 import { THUMB_MAX_EDGE } from './shared'
 import { toBlob } from './image'
+import { t } from './text'
 
 export class VideoReadError extends Error {}
 
-const READ_HINT =
-  "This browser can't read this video. Record in H.264 (MP4/MOV, 8-bit; on iPhone: Settings → Camera → Formats → Most Compatible)."
+const READ_HINT = t.video.cantRead
 
 /** Common camera frame rates; measured rates within 1% snap to these. */
 const STANDARD_FPS = [23.976, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94, 60, 100, 119.88, 120]
@@ -142,7 +142,7 @@ async function openWithDecoder(file: Blob): Promise<VideoReader | null> {
         let index = 0
         for await (const frame of sink.canvasesAtTimestamps(times.map((t) => t + first))) {
           if (opts.signal?.aborted) throw cancelled()
-          if (!frame) throw new VideoReadError(`Frame at ${times[index].toFixed(2)} s could not be read.`)
+          if (!frame) throw new VideoReadError(t.video.frameFailed(times[index].toFixed(2)))
           opts.onFrame(await enc.encode(frame.canvas, index, times[index]))
           index++
         }
@@ -159,7 +159,7 @@ async function openWithDecoder(file: Blob): Promise<VideoReader | null> {
 
 function waitFor(el: HTMLMediaElement, event: string, timeoutMs = 10_000) {
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => cleanup(new VideoReadError(`The video didn't load (${event} timed out). ${READ_HINT}`)), timeoutMs)
+    const timer = setTimeout(() => cleanup(new VideoReadError(`${t.video.timedOut(event)} ${READ_HINT}`)), timeoutMs)
     const ok = () => cleanup()
     const fail = () => cleanup(new VideoReadError(READ_HINT))
     function cleanup(err?: Error) {

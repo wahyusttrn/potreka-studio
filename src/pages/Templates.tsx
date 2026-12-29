@@ -1,24 +1,17 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { Button, Card, ErrorText, Spinner } from '../components/ui'
+import { field, fieldSm } from '../components/styles'
+import { Button, Card, ErrorText, Field, Spinner } from '../components/ui'
+import { useAllowed, useStudio } from '../components/useStudio'
 import { adminApi, publicApi } from '../lib/api'
+import { FRAME_GROUPS, isPotreka } from '../lib/frames'
 import { detectSlots, loadImage, toBlob } from '../lib/image'
 import type { Slot, Template, TemplateKind } from '../lib/shared'
 import { supabase } from '../lib/supabase'
+import { t } from '../lib/text'
 
-const SAMPLES: { name: string; url: string; kind: TemplateKind }[] = [
-  { name: 'Classic strip', url: '/sample-frames/classic-strip.svg', kind: 'photo' },
-  { name: 'Film 35mm', url: '/sample-frames/film-35mm.svg', kind: 'photo' },
-  { name: 'Pastel party', url: '/sample-frames/pastel-party.svg', kind: 'photo' },
-  { name: 'Flipbook classic', url: '/sample-frames/flipbook-classic.svg', kind: 'flipbook' },
-  { name: 'Flipbook pastel', url: '/sample-frames/flipbook-pastel.svg', kind: 'flipbook' },
-  { name: 'Flipbook film', url: '/sample-frames/flipbook-film.svg', kind: 'flipbook' },
-  { name: 'Flipbook retro', url: '/sample-frames/flipbook-retro.svg', kind: 'flipbook' },
-  { name: 'Flipbook comic', url: '/sample-frames/flipbook-comic.svg', kind: 'flipbook' },
-]
-
-const KIND_LABEL: Record<TemplateKind, string> = { photo: 'Photo frames', flipbook: 'Flipbook page designs' }
 
 export function Templates() {
+  const { reloadPlan } = useStudio()
   const [templates, setTemplates] = useState<Template[] | null>(null)
   const [error, setError] = useState<unknown>(null)
 
@@ -30,58 +23,78 @@ export function Templates() {
       .then(({ data, error }) => (error ? setError(error) : setTemplates(data)))
   }, [])
 
-  async function remove(t: Template) {
-    const what = t.kind === 'flipbook' ? 'Takes using it go back to plain pages (re-make their video).' : 'Photos already framed with it are kept.'
-    if (!window.confirm(`Delete "${t.name}"? ${what}`)) return
+  async function remove(tpl: Template) {
+    if (!window.confirm(t.frames.confirmDelete(tpl.name, tpl.kind))) return
     try {
-      await adminApi.deleteTemplate(t.id)
-      setTemplates((all) => all?.filter((x) => x.id !== t.id) ?? null)
+      await adminApi.deleteTemplate(tpl.id)
+      setTemplates((all) => all?.filter((x) => x.id !== tpl.id) ?? null)
+      reloadPlan()
     } catch (e) {
       setError(e)
     }
   }
 
   return (
-    <div className="space-y-6">
-      <NewTemplate onCreated={(t) => setTemplates((all) => [...(all ?? []), t])} />
+    <div className="space-y-10">
+      <h1 className="font-display text-[40px] leading-[44px] font-extrabold tracking-tight sm:text-5xl sm:leading-[52px]">
+        {t.nav.frames}
+      </h1>
+      <NewTemplate
+        onCreated={(tpl) => {
+          setTemplates((all) => [...(all ?? []), tpl])
+          reloadPlan()
+        }}
+      />
       <ErrorText error={error} />
       {!templates ? (
         <Spinner />
       ) : (
         (['photo', 'flipbook'] as const).map((kind) => {
-          const list = templates.filter((t) => t.kind === kind)
+          const ofKind = templates.filter((tpl) => tpl.kind === kind)
           return (
-            <section key={kind} className="space-y-3">
-              <h1 className="font-display text-2xl">
-                {KIND_LABEL[kind]} <span className="text-base text-stone-400">({list.length})</span>
-              </h1>
-              {list.length === 0 ? (
-                <p className="text-sm text-stone-500">None yet.</p>
-              ) : (
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-                  {list.map((t) => (
-                    <div key={t.id} className="space-y-2">
-                      <img
-                        src={publicApi.overlayUrl(t.id)}
-                        alt={t.name}
-                        className="checker w-full rounded-lg object-contain ring-1 ring-stone-200"
-                        style={{ aspectRatio: `${t.width} / ${t.height}` }}
-                      />
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-medium">{t.name}</p>
-                          <p className="text-xs text-stone-500">
-                            {t.width}×{t.height}px{t.kind === 'photo' ? ` · ${t.slots.length} photos` : ''}
-                          </p>
-                        </div>
-                        <button type="button" onClick={() => remove(t)} className="text-xs text-red-700 hover:underline">
-                          Delete
-                        </button>
+            <section key={kind} className="space-y-5">
+              <h2 className="font-display text-2xl leading-[30px] font-bold">{t.frames.kind[kind]}</h2>
+              {FRAME_GROUPS.map((g) => {
+                const list = ofKind.filter((tpl) => isPotreka(tpl) === g.potreka)
+                return (
+                  <div key={g.label} className="space-y-3">
+                    <h3 className="text-sm font-semibold">
+                      {g.label} <span className="font-normal text-muted">({list.length})</span>
+                    </h3>
+                    {g.potreka && list.length > 0 && <p className="text-[13px] leading-[18px] text-muted">{t.frames.potrekaNote}</p>}
+                    {list.length === 0 ? (
+                      <p className="text-sm text-muted">{g.potreka ? t.frames.none : t.frames.noneYet}</p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+                        {list.map((tpl) => (
+                          <div key={tpl.id} className="space-y-2">
+                            <img
+                              src={publicApi.overlayUrl(tpl.id)}
+                              alt={tpl.name}
+                              className="checker w-full rounded-lg object-contain ring-1 ring-line"
+                              style={{ aspectRatio: `${tpl.width} / ${tpl.height}` }}
+                            />
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold">{tpl.name}</p>
+                                <p className="text-[13px] leading-[18px] text-muted">
+                                  {t.frames.size(tpl.width, tpl.height)}
+                                  {tpl.kind === 'photo' ? t.frames.slots(tpl.slots.length) : ''}
+                                </p>
+                              </div>
+                              {!isPotreka(tpl) && (
+                                <button type="button" onClick={() => remove(tpl)} className="text-[13px] font-semibold text-danger hover:underline">
+                                  {t.common.delete}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    )}
+                  </div>
+                )
+              })}
             </section>
           )
         })
@@ -101,7 +114,9 @@ interface Draft {
 }
 
 /** Upload a PNG/SVG frame with transparent holes → slots are detected automatically. */
-function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
+function NewTemplate({ onCreated }: { onCreated: (tpl: Template) => void }) {
+  const { plan } = useStudio()
+  const allowed = useAllowed()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -112,7 +127,7 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
       const img = await loadImage(src)
       const width = img.naturalWidth
       const height = img.naturalHeight
-      if (!width || !height) throw new Error('Could not read the image size (SVGs need width and height attributes).')
+      if (!width || !height) throw new Error(t.frames.noSize)
       // Rasterise to PNG at native size so SVG/WebP all end up the same.
       const c = document.createElement('canvas')
       c.width = width
@@ -121,7 +136,7 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
       const slots = detectSlots(c)
       const png = await toBlob(c, 'image/png')
       setDraft({ name, kind, png, previewUrl: URL.createObjectURL(png), width, height, slots })
-      if (!slots.length) setError('No transparent holes found. The photo areas must be transparent in the PNG.')
+      if (!slots.length) setError(t.frames.noHoles)
     } catch (e) {
       setError(e)
     }
@@ -136,15 +151,15 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
     setBusy(true)
     setError(null)
     try {
-      const t = await adminApi.createTemplate({
-        name: draft.name.trim() || 'Untitled frame',
+      const created = await adminApi.createTemplate({
+        name: draft.name.trim() || t.frames.untitled,
         kind: draft.kind,
         overlay: draft.png,
         width: draft.width,
         height: draft.height,
         slots: draft.slots,
       })
-      onCreated(t)
+      onCreated(created)
       setDraft(null)
     } catch (e) {
       setError(e)
@@ -156,9 +171,10 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
   return (
     <Card className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-display mr-auto text-xl">Add a frame or flipbook design</h2>
-        <label className="inline-flex cursor-pointer items-center rounded-lg bg-stone-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-stone-700">
-          Upload PNG / SVG
+        <h2 className="font-display mr-auto text-2xl leading-[30px] font-bold">{t.frames.addTitle}</h2>
+        {allowed.frame && (
+        <label className="inline-flex min-h-12 cursor-pointer items-center rounded-full bg-cobalt-gradient px-6 py-3 text-base font-bold text-white hover:bg-cobalt-gradient-dark focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-cobalt">
+          {t.frames.upload}
           <input
             type="file"
             accept="image/png,image/svg+xml,image/webp"
@@ -170,25 +186,10 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
             }}
           />
         </label>
+        )}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-sm text-stone-500">Samples:</span>
-        {SAMPLES.map((s) => (
-          <button
-            key={s.url}
-            type="button"
-            onClick={() => load(s.url, s.name, s.kind)}
-            className="rounded-full bg-white px-3 py-1.5 text-sm ring-1 ring-stone-300 hover:bg-stone-100"
-          >
-            {s.name}
-          </button>
-        ))}
-      </div>
-      <p className="text-sm text-stone-500">
-        <b>Photo frame:</b> design at print size (e.g. 1200×1800 for 4R, 600×1800 for a 2×6 strip at 300 DPI) and leave the
-        photo areas <b>transparent</b>. <b>Flipbook page design:</b> 3:2 (e.g. 1800×1200 = 3×2 in at 600 DPI) with exactly{' '}
-        <b>one</b> transparent 16:9 hole; keep the left 0.5 in (300 px at 600 DPI) free, as it disappears into the staples.
-        Holes are detected automatically.
+      <p className="max-w-[30rem] text-sm text-muted">
+        {allowed.frame ? t.frames.help : allowed.create ? t.plan.frameLimit(plan.limits.ownFrames ?? 0) : t.plan.cantCreate}
       </p>
 
       <ErrorText error={error} />
@@ -197,14 +198,14 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
         <div className="grid gap-6 md:grid-cols-[auto_minmax(0,1fr)]">
           {/* Phones: as wide as the screen allows (capped at 420px tall); desktop: 420px tall */}
           <div
-            className="checker relative mx-auto w-[min(100%,var(--preview-w))] overflow-hidden rounded-lg ring-1 ring-stone-200 md:h-[420px] md:w-auto"
+            className="checker relative mx-auto w-[min(100%,var(--preview-w))] overflow-hidden rounded-lg ring-1 ring-line md:h-[420px] md:w-auto"
             style={{ aspectRatio: `${draft.width} / ${draft.height}`, '--preview-w': `${(420 * draft.width) / draft.height}px` } as CSSProperties}
           >
             <img src={draft.previewUrl} alt="" className="absolute inset-0 size-full" />
             {draft.slots.map((s, i) => (
               <div
                 key={i}
-                className="absolute grid place-items-center border-2 border-amber-400 bg-amber-300/30"
+                className="absolute grid place-items-center border-2 border-cobalt bg-cobalt/15"
                 style={{
                   left: `${(s.x / draft.width) * 100}%`,
                   top: `${(s.y / draft.height) * 100}%`,
@@ -212,39 +213,37 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
                   height: `${(s.h / draft.height) * 100}%`,
                 }}
               >
-                <span className="rounded-full bg-stone-900 px-2 text-xs font-semibold text-white">{i + 1}</span>
+                <span className="rounded-full bg-cobalt px-2 text-xs font-bold text-white">{i + 1}</span>
               </div>
             ))}
           </div>
 
           <div className="space-y-4">
-            <label className="block text-sm">
-              <span className="text-stone-600">Name</span>
-              <input
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 outline-none focus:border-stone-900"
-              />
-            </label>
+            <Field label={t.frames.name}>
+              <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className={field} />
+            </Field>
             <fieldset className="flex flex-wrap gap-4 text-sm">
               {(['photo', 'flipbook'] as const).map((k) => (
                 <label key={k} className="flex items-center gap-2">
-                  <input type="radio" checked={draft.kind === k} onChange={() => setDraft({ ...draft, kind: k })} />
-                  {k === 'photo' ? 'Photo frame' : 'Flipbook page design'}
+                  <input
+                    type="radio"
+                    checked={draft.kind === k}
+                    disabled={k === 'flipbook' && !plan.limits.flipbook}
+                    onChange={() => setDraft({ ...draft, kind: k })}
+                    className="size-4 accent-cobalt"
+                  />
+                  {k === 'photo' ? t.frames.kindPhoto : t.frames.kindFlipbook}
+                  {k === 'flipbook' && !plan.limits.flipbook && <span className="text-muted">({t.plan.noFlipbook})</span>}
                 </label>
               ))}
             </fieldset>
-            <p className="text-sm text-stone-600">
-              {draft.width}×{draft.height}px · {draft.slots.length} photo slot{draft.slots.length === 1 ? '' : 's'}
-            </p>
+            <p className="text-sm text-muted">{t.frames.found(draft.width, draft.height, draft.slots.length)}</p>
             {draft.kind === 'flipbook' && draft.slots.length !== 1 && (
-              <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                A flipbook page design needs exactly one photo area (found {draft.slots.length}).
-              </p>
+              <p className="rounded-xl bg-warn-tint px-4 py-3 text-sm text-warn">{t.frames.needOne(draft.slots.length)}</p>
             )}
             {draft.slots.length > 0 && (
               <table className="w-full text-sm">
-                <thead className="text-left text-xs text-stone-500">
+                <thead className="text-left text-[13px] text-muted">
                   <tr>
                     <th className="py-1">#</th>
                     {(['x', 'y', 'w', 'h'] as const).map((k) => (
@@ -258,14 +257,14 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
                 <tbody>
                   {draft.slots.map((s, i) => (
                     <tr key={i}>
-                      <td className="py-1 pr-2 font-medium">{i + 1}</td>
+                      <td className="py-1 pr-2 font-semibold">{i + 1}</td>
                       {(['x', 'y', 'w', 'h'] as const).map((k) => (
                         <td key={k} className="py-1 pr-2">
                           <input
                             type="number"
                             value={s[k]}
                             onChange={(e) => updateSlot(i, k, Number(e.target.value))}
-                            className="w-full min-w-0 rounded border border-stone-300 px-1.5 py-1 tabular-nums sm:w-20 sm:px-2"
+                            className={`${fieldSm} w-full px-2 tabular-nums sm:w-20`}
                           />
                         </td>
                       ))}
@@ -273,9 +272,9 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
                         <button
                           type="button"
                           onClick={() => setDraft({ ...draft, slots: draft.slots.filter((_, j) => j !== i) })}
-                          className="px-1 py-2 text-xs text-red-700 hover:underline"
+                          className="px-1 py-2 text-[13px] font-semibold text-danger hover:underline"
                         >
-                          remove
+                          {t.frames.remove}
                         </button>
                       </td>
                     </tr>
@@ -285,10 +284,10 @@ function NewTemplate({ onCreated }: { onCreated: (t: Template) => void }) {
             )}
             <div className="flex gap-2">
               <Button onClick={save} disabled={busy || draft.slots.length === 0 || (draft.kind === 'flipbook' && draft.slots.length !== 1)}>
-                {busy ? 'Saving…' : 'Save frame'}
+                {busy ? t.common.saving : t.frames.saveFrame}
               </Button>
               <Button variant="ghost" onClick={() => setDraft(null)}>
-                Cancel
+                {t.common.cancel}
               </Button>
             </div>
           </div>

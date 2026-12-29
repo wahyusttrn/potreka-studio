@@ -24,6 +24,19 @@ export const router = createBrowserRouter([
             lazy: () => import('./pages/SessionDetail').then((m) => ({ Component: m.SessionDetail })),
           },
           { path: 'templates', lazy: () => import('./pages/Templates').then((m) => ({ Component: m.Templates })) },
+          { path: 'studio', lazy: () => import('./pages/Studio').then((m) => ({ Component: m.Studio })) },
+          { path: 'paket', lazy: () => import('./pages/Plan').then((m) => ({ Component: m.Plan })) },
+        ],
+      },
+      {
+        path: '/platform',
+        lazy: () => import('./platform').then((m) => ({ Component: m.PlatformRoot })),
+        children: [
+          { index: true, lazy: () => import('./pages/PlatformStudios').then((m) => ({ Component: m.PlatformStudios })) },
+          {
+            path: 'studios/:id',
+            lazy: () => import('./pages/PlatformStudio').then((m) => ({ Component: m.PlatformStudio })),
+          },
         ],
       },
       // Public gallery the customer opens from the QR code

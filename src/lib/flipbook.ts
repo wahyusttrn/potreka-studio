@@ -3,6 +3,7 @@
 import { composeFrame, drawCover, loadImage, sizeOf, type Drawable } from './image'
 import { publicApi } from './publicApi'
 import { FLIPBOOK_PAGE, type FlipbookCover, type Slot } from './shared'
+import { t } from './text'
 
 export interface DesignTemplate {
   id: string
@@ -41,8 +42,8 @@ export async function loadDesign(t: DesignTemplate | null): Promise<PageDesign |
 export function defaultCover(sessionName: string): FlipbookCover {
   return {
     enabled: true,
-    title: sessionName || 'Our flipbook',
-    subtitle: new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }),
+    title: sessionName || t.flipbook.defaultTitle,
+    subtitle: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }),
   }
 }
 
@@ -78,7 +79,7 @@ function photoRect(design: PageDesign | null, canvas: HTMLCanvasElement): Rect {
 /** Title + subtitle over a dark gradient at the bottom of the photo. */
 async function drawCoverText(canvas: HTMLCanvasElement, rect: Rect, cover: FlipbookCover) {
   // Canvas only uses web fonts once they're loaded.
-  await Promise.all([document.fonts.load('600 48px Fraunces'), document.fonts.load('500 24px Inter')]).catch(() => {})
+  await Promise.all([document.fonts.load('800 48px "Bricolage Grotesque"'), document.fonts.load('600 24px Figtree')]).catch(() => {})
   const ctx = canvas.getContext('2d')!
   ctx.save()
   ctx.beginPath()
@@ -105,10 +106,10 @@ async function drawCoverText(canvas: HTMLCanvasElement, rect: Rect, cover: Flipb
     } while (ctx.measureText(text).width > rect.w * 0.9 && px > 6)
   }
   const hasSub = cover.subtitle.trim().length > 0
-  fit(cover.title, '600', rect.h * 0.14, 'Fraunces, Georgia, serif')
+  fit(cover.title, '800', rect.h * 0.14, '"Bricolage Grotesque", Helvetica, Arial, sans-serif')
   ctx.fillText(cover.title, cx, rect.y + rect.h * (hasSub ? 0.8 : 0.88))
   if (hasSub) {
-    fit(cover.subtitle, '500', rect.h * 0.065, 'Inter, Helvetica, Arial, sans-serif')
+    fit(cover.subtitle, '600', rect.h * 0.065, 'Figtree, Helvetica, Arial, sans-serif')
     ctx.globalAlpha = 0.85
     ctx.fillText(cover.subtitle, cx, rect.y + rect.h * 0.91)
   }

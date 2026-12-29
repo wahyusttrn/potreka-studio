@@ -1,11 +1,14 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { useParams } from 'react-router'
 import { FlipbookPlayer } from '../components/FlipbookPlayer'
+import { Mark } from '../components/Logo'
 import { Spinner } from '../components/ui'
 import { ApiError, publicApi } from '../lib/publicApi'
 import { downloadBlob } from '../lib/download'
-import { daysLeft, formatDate } from '../lib/format'
-import type { PublicSession, PublicTake } from '../lib/shared'
+import { accentVars } from '../lib/color'
+import { formatDayMonth } from '../lib/format'
+import { type PublicSession, type PublicStudio, type PublicTake } from '../lib/shared'
+import { t } from '../lib/text'
 import { zipFiles } from '../lib/zip'
 
 type GalleryPhoto = Extract<PublicSession, { status: 'ok' }>['photos'][number]
@@ -39,8 +42,8 @@ export function Gallery() {
     const notFound = error instanceof ApiError && error.status === 404
     return (
       <Shell>
-        <Message title={notFound ? 'Link not found' : 'Something went wrong'}>
-          {notFound ? 'Check the link or scan the QR code on your print again.' : error.message}
+        <Message title={notFound ? t.gallery.notFound : t.common.error}>
+          {notFound ? t.gallery.notFoundBody : error.message}
         </Message>
       </Shell>
     )
@@ -55,11 +58,31 @@ export function Gallery() {
     )
   }
   if (data.status === 'expired') {
+    const wa = data.studio.whatsapp
     return (
-      <Shell>
-        <Message title="This gallery has expired">
-          Photos were available until {formatDate(data.expires_at)}. Contact the studio if you'd like to extend access.
-        </Message>
+      <Shell studio={data.studio}>
+        {/* Layout from the approved mockup (Gallery · expired) */}
+        <div className="mx-auto max-w-md px-6 pt-[60px] pb-16">
+          <StudioMark studio={data.studio} />
+          <div className="relative mx-auto mt-[144px] h-[156px] w-[120px]" aria-hidden="true">
+            <div className="absolute inset-0 -translate-x-[15px] translate-y-2 -rotate-10 rounded-xl bg-line" />
+            <div className="absolute inset-0 translate-x-[5px] rotate-4 rounded-xl bg-white ring-1 ring-line" />
+          </div>
+          <h1 className="font-display mt-[62px] text-center text-[32px] leading-[38px] font-extrabold tracking-tight">
+            {t.gallery.expiredTitle}
+          </h1>
+          <p className="mt-3 text-center leading-6 text-muted">
+            {t.gallery.expiredBody(data.name, formatDayMonth(data.expires_at), data.studio.name)}
+          </p>
+          {wa && (
+            <a
+              href={`https://wa.me/${wa}?text=${encodeURIComponent(t.gallery.whatsappMessage(data.name))}`}
+              className={`${primaryBtn} mt-10 w-full`}
+            >
+              {t.gallery.whatsapp}
+            </a>
+          )}
+        </div>
       </Shell>
     )
   }
@@ -68,59 +91,55 @@ export function Gallery() {
   const raw = data.photos.filter((p) => p.kind === 'raw')
   const ordered = [...framed, ...raw] // lightbox + "save all" order (flipbook pages are separate)
   const takes = data.takes
-    .map((t) => ({
-      ...t,
+    .map((tk) => ({
+      ...tk,
       pages: data.photos
-        .filter((p) => p.kind === 'frame' && p.take_id === t.id)
+        .filter((p) => p.kind === 'frame' && p.take_id === tk.id)
         .sort((a, b) => (a.frame_index ?? 0) - (b.frame_index ?? 0)),
     }))
-    .filter((t) => t.pages.length > 0)
-  const left = daysLeft(data.expires_at)
+    .filter((tk) => tk.pages.length > 0)
 
   return (
-    <Shell>
-      <header className="px-4 pt-10 pb-6 text-center">
-        <p className="text-xs tracking-[0.3em] text-stone-500 uppercase">Your photos</p>
-        <h1 className="font-display mt-2 text-4xl">{data.name || 'Flipbook session'}</h1>
-        <p className="mt-2 text-sm text-stone-500">
-          Available until {formatDate(data.expires_at)} ({left} day{left === 1 ? '' : 's'} left). Save them before then.
-        </p>
-        {ordered.length > 0 && <SaveAll photos={ordered} name={data.name} />}
+    <Shell studio={data.studio} rule>
+      {/* Layout from the approved mockup (Gallery · phone) */}
+      <header className="mx-auto max-w-3xl px-6 pt-[60px] pb-[26px]">
+        <StudioMark studio={data.studio} />
+        <h1 className="font-display mt-3 text-[40px] leading-[44px] font-extrabold tracking-tight break-words">
+          {data.name || t.gallery.untitled}
+        </h1>
+        <p className="mt-2 leading-6 text-muted">{t.gallery.saveBefore(formatDayMonth(data.expires_at))}</p>
       </header>
 
-      {data.photos.length === 0 && (
-        <Message title="Photos are on their way">The studio is still uploading. Check back in a few minutes.</Message>
-      )}
+      {data.photos.length === 0 && <Message title={t.gallery.onTheWay}>{t.gallery.onTheWayBody}</Message>}
 
       {takes.length > 0 && (
-        <section className="px-4 pb-10">
-          <h2 className="mx-auto mb-3 max-w-3xl text-sm font-medium text-stone-500">
-            Your flipbook{takes.length > 1 ? 's' : ''}
-          </h2>
-          <div className={`mx-auto grid max-w-3xl gap-6 ${takes.length > 1 ? 'sm:grid-cols-2' : ''}`}>
-            {takes.map((t) => (
-              <GalleryTake key={t.id} take={t} pages={t.pages} name={data.name} single={takes.length === 1} />
+        <section className="mx-auto max-w-3xl px-6 pb-10">
+          <h2 className="sr-only">{t.gallery.flipbook}</h2>
+          <div className={`grid gap-10 ${takes.length > 1 ? 'sm:grid-cols-2 sm:gap-8' : ''}`}>
+            {takes.map((tk) => (
+              <GalleryTake key={tk.id} take={tk} pages={tk.pages} name={data.name} />
             ))}
           </div>
         </section>
       )}
 
       {framed.length > 0 && (
-        <section className="px-4 pb-8">
-          <div className="mx-auto grid max-w-3xl grid-cols-2 gap-4">
+        <section className="mx-auto max-w-3xl px-6 pb-10">
+          <h2 className="font-display mb-[15px] text-2xl leading-[29px] font-bold">{t.gallery.framed}</h2>
+          <div className="grid grid-cols-2 gap-4">
             {framed.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => setOpen(ordered.indexOf(p))}
-                className={framed.length === 1 ? 'col-span-2 mx-auto max-w-sm' : ''}
+                className={framed.length === 1 ? 'col-span-2 mx-auto w-full max-w-sm' : ''}
               >
                 {/* Framed photos are the hero (and few), so show full size: thumbs look soft on phones */}
                 <img
                   src={publicApi.photoUrl(p.id, 'full')}
-                  alt="Framed photo"
+                  alt={t.gallery.framedAlt}
                   loading="lazy"
-                  className="w-full rounded-md shadow-lg ring-1 ring-black/5"
+                  className="w-full rounded-lg ring-1 ring-line"
                   style={{ aspectRatio: `${p.width} / ${p.height}` }}
                 />
               </button>
@@ -130,16 +149,16 @@ export function Gallery() {
       )}
 
       {raw.length > 0 && (
-        <section className="px-4 pb-16">
-          <h2 className="mx-auto mb-3 max-w-3xl text-sm font-medium text-stone-500">All shots · {raw.length}</h2>
-          <div className="mx-auto grid max-w-3xl grid-cols-3 gap-1.5 sm:grid-cols-4">
+        <section className="mx-auto max-w-3xl px-6 pb-8">
+          <h2 className="font-display mb-[15px] text-2xl leading-[29px] font-bold">{t.gallery.allPhotos(raw.length)}</h2>
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
             {raw.map((p) => (
               <button key={p.id} type="button" onClick={() => setOpen(ordered.indexOf(p))}>
                 <img
                   src={publicApi.photoUrl(p.id, 'thumb')}
-                  alt="Photo"
+                  alt={t.gallery.photoAlt}
                   loading="lazy"
-                  className="aspect-square w-full rounded object-cover"
+                  className="aspect-square w-full rounded-lg object-cover"
                 />
               </button>
             ))}
@@ -147,20 +166,61 @@ export function Gallery() {
         </section>
       )}
 
+      {ordered.length > 0 && (
+        <div className="mx-auto max-w-3xl px-6 pb-16">
+          <SaveAll photos={ordered} name={data.name} />
+        </div>
+      )}
+
       {open !== null && <Lightbox photos={ordered} index={open} onChange={setOpen} name={data.name} />}
     </Shell>
   )
 }
 
-function Shell({ children }: { children: ReactNode }) {
-  return <div className="min-h-dvh bg-[#f7f3ee]">{children}</div>
+/** Main button in the studio's colour (text turns dark on a light colour) */
+const primaryBtn =
+  'inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-accent-gradient px-6 py-3 text-base font-bold text-(--on-accent) disabled:opacity-60 active:scale-[0.98]'
+const secondaryBtn =
+  'inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-white px-6 py-3 text-base font-bold text-ink ring-1 ring-field ring-inset disabled:opacity-60 active:scale-[0.98]'
+
+/** Studio colours as CSS variables, Potreka cobalt + tomato when the studio has none (or on a 404). */
+function Shell({ studio, rule = false, children }: { studio?: PublicStudio; rule?: boolean; children: ReactNode }) {
+  const style = accentVars(studio?.accent ?? null) as CSSProperties
+  return (
+    <div className="flex min-h-dvh flex-col bg-paper" style={style}>
+      <div className="flex-1">{children}</div>
+      {/* Pro can hide "Dibuat dengan Potreka"; the 404 page (no studio) always shows it */}
+      {studio?.brand === false ? (
+        <div className="pb-[max(2.5rem,env(safe-area-inset-bottom))]" />
+      ) : (
+        <footer className={`flex items-center justify-center gap-2 px-5 pt-9 ${rule ? 'border-t border-line' : ''} pb-[max(2.5rem,env(safe-area-inset-bottom))] text-[13px] text-muted`}>
+          <Mark className="h-4 w-auto" />
+          {t.brand.madeWith}
+        </footer>
+      )}
+    </div>
+  )
+}
+
+/** The studio's logo, or its name in its colour */
+function StudioMark({ studio }: { studio: PublicStudio }) {
+  if (studio.logo) {
+    return (
+      <img
+        src={studio.logo}
+        alt={studio.name}
+        className="h-14 w-auto max-w-[220px] object-contain object-left"
+      />
+    )
+  }
+  return <p className="text-[15px] leading-[18px] font-semibold text-(--accent-text)">{studio.name}</p>
 }
 
 function Message({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-md px-6 py-24 text-center">
-      <h1 className="font-display text-3xl">{title}</h1>
-      <p className="mt-3 text-stone-600">{children}</p>
+    <div className="mx-auto max-w-md px-6 py-20 text-center">
+      <h1 className="font-display text-[32px] leading-[36px] font-extrabold tracking-tight">{title}</h1>
+      <p className="mt-3 text-muted">{children}</p>
     </div>
   )
 }
@@ -175,17 +235,7 @@ type SaveState =
   | { step: 'ready'; kind: SaveKind; file: File }
   | { step: 'error'; kind: SaveKind }
 
-function GalleryTake({
-  take,
-  pages,
-  name,
-  single,
-}: {
-  take: PublicTake
-  pages: GalleryPhoto[]
-  name: string
-  single: boolean
-}) {
+function GalleryTake({ take, pages, name }: { take: PublicTake; pages: GalleryPhoto[]; name: string }) {
   const [state, setState] = useState<SaveState>({ step: 'idle' })
   const base = `${(name || 'flipbook').replace(/[^\w-]+/g, '-').slice(0, 30)}-flipbook`
 
@@ -219,7 +269,7 @@ function GalleryTake({
       const thumbs = prefetch(
         pages.map((p) => async () => {
           const res = await fetch(publicApi.photoUrl(p.id, 'thumb'))
-          if (!res.ok) throw new Error(`Page download failed (${res.status})`)
+          if (!res.ok) throw new Error(t.gallery.pageFailed(res.status))
           return res.blob()
         }),
       )
@@ -252,47 +302,44 @@ function GalleryTake({
     setState({ step: 'idle' })
   }
 
-  const btn = 'rounded-full bg-white px-4 py-2 font-medium shadow ring-1 ring-black/5 disabled:opacity-60'
   const label = (kind: SaveKind, text: string) => {
     if (state.step === 'busy' && state.kind === kind) {
-      return state.total ? `Making GIF ${state.done}/${state.total}…` : 'Preparing…'
+      return state.total ? t.gallery.makingGif(state.done ?? 0, state.total) : t.gallery.preparing
     }
-    if (state.step === 'error' && state.kind === kind) return 'Failed. Try again'
+    if (state.step === 'error' && state.kind === kind) return t.gallery.retry
     return text
   }
 
   return (
-    <div className={single ? 'mx-auto w-full max-w-lg' : ''}>
-      {take.has_video ? (
-        <video
-          src={publicApi.takeVideoUrl(take.id)}
-          autoPlay
-          loop
-          muted
-          playsInline
-          className="block w-full rounded-lg bg-stone-200 shadow-lg ring-1 ring-black/5"
-        />
-      ) : (
-        // Video not made yet: plain animated preview of the pages
-        <FlipbookPlayer frames={pages.map((p) => publicApi.photoUrl(p.id, 'thumb'))} fps={take.fps} />
-      )}
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
-        <span className="text-stone-500">{pages.length} pages</span>
+    <div>
+      <div className="relative mr-4">
+        {/* The tilted page behind the flipbook, in the studio's colour */}
+        <div className="absolute inset-0 translate-x-4 translate-y-1 rotate-3 rounded-xl bg-page-gradient" aria-hidden="true" />
+        <div className="relative overflow-hidden rounded-xl bg-quiet ring-1 ring-line">
+          {take.has_video ? (
+            <video src={publicApi.takeVideoUrl(take.id)} autoPlay loop muted playsInline className="block w-full" />
+          ) : (
+            // Video not made yet: plain animated preview of the pages
+            <FlipbookPlayer frames={pages.map((p) => publicApi.photoUrl(p.id, 'thumb'))} fps={take.fps} className="bg-white p-2" />
+          )}
+        </div>
+      </div>
+      <div className="mt-[30px] grid grid-cols-2 gap-3">
         {state.step === 'ready' ? (
-          <button type="button" onClick={() => share(state.file)} className={`${btn} bg-emerald-700 text-white`}>
-            Tap to save {state.kind === 'video' ? 'video' : 'GIF'}
+          <button type="button" onClick={() => share(state.file)} className={`${primaryBtn} col-span-2`}>
+            {t.gallery.tapToSave(state.kind)}
           </button>
         ) : (
-          <div className="flex gap-2">
+          <>
             {take.has_video && (
-              <button type="button" onClick={saveVideo} disabled={state.step === 'busy'} className={btn}>
-                {label('video', 'Save video')}
+              <button type="button" onClick={saveVideo} disabled={state.step === 'busy'} className={primaryBtn}>
+                {label('video', t.gallery.saveVideo)}
               </button>
             )}
-            <button type="button" onClick={saveGif} disabled={state.step === 'busy'} className={btn}>
-              {label('gif', 'Save GIF')}
+            <button type="button" onClick={saveGif} disabled={state.step === 'busy'} className={take.has_video ? secondaryBtn : `${primaryBtn} col-span-2`}>
+              {label('gif', t.gallery.saveGif)}
             </button>
-          </div>
+          </>
         )}
       </div>
     </div>
@@ -312,7 +359,7 @@ function SaveAll({ photos, name }: { photos: GalleryPhoto[]; name: string }) {
       const files = await Promise.all(
         photos.map(async (p, i) => {
           const res = await fetch(publicApi.photoUrl(p.id, 'full'))
-          if (!res.ok) throw new Error('Download failed')
+          if (!res.ok) throw new Error(t.gallery.downloadFailed)
           const blob = await res.blob()
           setState({ step: 'loading', done: ++done })
           return new File([blob], `${base}-${p.kind}-${String(i + 1).padStart(2, '0')}.jpg`, { type: 'image/jpeg' })
@@ -326,7 +373,7 @@ function SaveAll({ photos, name }: { photos: GalleryPhoto[]; name: string }) {
         setState({ step: 'idle' })
       }
     } catch (e) {
-      setState({ step: 'error', msg: e instanceof Error ? e.message : 'Download failed' })
+      setState({ step: 'error', msg: e instanceof Error ? e.message : t.gallery.downloadFailed })
     }
   }
 
@@ -339,28 +386,26 @@ function SaveAll({ photos, name }: { photos: GalleryPhoto[]; name: string }) {
     setState({ step: 'idle' })
   }
 
-  const btn = 'mt-5 inline-flex items-center gap-2 rounded-full bg-stone-900 px-6 py-3 text-sm font-medium text-white shadow-lg active:scale-[0.98]'
-
   if (state.step === 'loading') {
     return (
-      <button type="button" disabled className={btn}>
-        <Spinner className="size-4" /> Preparing {state.done}/{photos.length}…
+      <button type="button" disabled className={`${secondaryBtn} w-full sm:w-auto`}>
+        <Spinner className="size-4" /> {t.gallery.preparingAll(state.done, photos.length)}
       </button>
     )
   }
   if (state.step === 'ready') {
     return (
-      <button type="button" onClick={() => share(state.files)} className={`${btn} bg-emerald-700`}>
-        Tap to save {state.files.length} photos
+      <button type="button" onClick={() => share(state.files)} className={`${primaryBtn} w-full sm:w-auto`}>
+        {t.gallery.tapToSaveAll(state.files.length)}
       </button>
     )
   }
   return (
     <div>
-      <button type="button" onClick={fetchAll} className={btn}>
-        {canShareFiles ? 'Save all to phone' : 'Download all (.zip)'}
+      <button type="button" onClick={fetchAll} className={`${secondaryBtn} w-full sm:w-auto`}>
+        {canShareFiles ? t.gallery.saveAllPhone : t.gallery.saveAllZip}
       </button>
-      {state.step === 'error' && <p className="mt-2 text-sm text-red-700">{state.msg}</p>}
+      {state.step === 'error' && <p className="mt-2 text-sm text-danger">{state.msg}</p>}
     </div>
   )
 }
@@ -427,13 +472,13 @@ function Lightbox({
   }, [index, photos.length, onChange])
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/95 text-white" role="dialog" aria-label="Photo viewer">
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/95 text-white" role="dialog" aria-label={t.gallery.viewer}>
       <div className="flex items-center justify-between p-3 text-sm">
         <span className="tabular-nums opacity-70">
           {index + 1} / {photos.length}
         </span>
-        <button type="button" onClick={() => onChange(null)} className="rounded-full px-3 py-1.5 hover:bg-white/10">
-          Close
+        <button type="button" onClick={() => onChange(null)} className="rounded-full px-4 py-2 font-semibold hover:bg-white/10">
+          {t.common.close}
         </button>
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2">
@@ -445,8 +490,8 @@ function Lightbox({
         />
         {photos.length > 1 && (
           <>
-            <button type="button" onClick={prev} aria-label="Previous" className="absolute inset-y-0 left-0 w-1/4" />
-            <button type="button" onClick={next} aria-label="Next" className="absolute inset-y-0 right-0 w-1/4" />
+            <button type="button" onClick={prev} aria-label={t.gallery.prev} className="absolute inset-y-0 left-0 w-1/4" />
+            <button type="button" onClick={next} aria-label={t.gallery.next} className="absolute inset-y-0 right-0 w-1/4" />
           </>
         )}
       </div>
@@ -456,16 +501,16 @@ function Lightbox({
             type="button"
             onClick={() => file && share(file)}
             disabled={!file}
-            className="rounded-full bg-white px-6 py-3 text-sm font-medium text-stone-900 disabled:opacity-60"
+            className="min-h-12 rounded-full bg-white px-6 py-3 text-base font-bold text-ink disabled:opacity-60"
           >
-            {file ? 'Save photo' : 'Preparing…'}
+            {file ? t.gallery.savePhoto : t.gallery.preparing}
           </button>
         ) : (
           <a
             href={publicApi.photoUrl(photo.id, 'full', true)}
-            className="rounded-full bg-white px-6 py-3 text-sm font-medium text-stone-900"
+            className="inline-flex min-h-12 items-center rounded-full bg-white px-6 py-3 text-base font-bold text-ink"
           >
-            Download
+            {t.gallery.download}
           </a>
         )}
       </div>

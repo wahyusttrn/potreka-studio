@@ -12,8 +12,37 @@ export interface Slot {
   h: number
 }
 
+/** A Potreka customer: one photo studio, with one login (studio_logins). */
+export interface Studio {
+  id: string
+  name: string
+  logo_key: string | null
+  accent: string | null
+  whatsapp: string | null
+  session_days: number
+  created_at: string
+}
+
+/** Who the signed-in login is (GET /api/me) */
+export interface Me {
+  email: string
+  /** In PLATFORM_ADMIN_EMAILS: sees the platform pages, no studio */
+  platform: boolean
+  studio_id: string | null
+  /** A temporary password from the platform admin: the login must choose its own before anything else */
+  must_change_password: boolean
+  /** The studio's account is closed or suspended: its login can't be used */
+  blocked: 'closed' | 'suspended' | null
+}
+
+/** One studio as the platform admin sees it (GET /api/platform/studios[/:id]) */
+
+/** Shortest password a login may choose or be given (Supabase's own minimum is 6) */
+export const PASSWORD_MIN = 8
+
 export interface Session {
   id: string
+  studio_id: string
   slug: string
   name: string
   created_at: string
@@ -26,6 +55,8 @@ export type TemplateKind = 'photo' | 'flipbook'
 
 export interface Template {
   id: string
+  /** null = a Potreka frame: every studio can use it, none can change it */
+  studio_id: string | null
   kind: TemplateKind
   name: string
   width: number
@@ -80,16 +111,56 @@ export interface PublicTake {
   has_video: boolean
 }
 
+/** The studio's look, as the public gallery gets it (also on an expired link, for the WhatsApp button). */
+export interface PublicStudio {
+  name: string
+  /** '#rrggbb'; null = Potreka cobalt */
+  accent: string | null
+  /** Digits only, country code first (62…) */
+  whatsapp: string | null
+  /** Address of the logo image; null = no logo */
+  logo: string | null
+  /** Show "Dibuat dengan Potreka" (Pro can remove it) */
+  brand: boolean
+}
+
 /** What the public gallery endpoint returns. */
 export type PublicSession =
   | {
       status: 'ok'
       name: string
       expires_at: string
+      studio: PublicStudio
       photos: Pick<Photo, 'id' | 'kind' | 'width' | 'height' | 'take_id' | 'frame_index'>[]
       takes: PublicTake[]
     }
-  | { status: 'expired'; name: string; expires_at: string }
+  | { status: 'expired'; name: string; expires_at: string; studio: PublicStudio }
+
+/** Gallery accent when the studio hasn't picked one: Potreka cobalt */
+/** Days after expiry before the daily cleanup deletes a session's files (the API's PURGE_GRACE_DAYS overrides it) */
+export const PURGE_GRACE_DAYS = 3
+
+export const DEFAULT_ACCENT = '#2140b8'
+export const isHexColor = (s: string) => /^#[0-9a-f]{6}$/i.test(s)
+/** Longest edge of a stored studio logo (PNG, made in the browser) */
+export const LOGO_MAX_EDGE = 512
+/** Shortest and longest link a studio may choose (the database checks the same) */
+export const SESSION_DAYS_RANGE = { min: 1, max: 90 } as const
+
+/**
+ * A WhatsApp number as wa.me wants it: digits only, Indonesian 08… turned into 628….
+ * '' → null (no number); undefined = not a phone number.
+ */
+export function normalizeWhatsapp(input: string): string | null | undefined {
+  const digits = input.replace(/[^\d]/g, '')
+  if (!digits) return null
+  const full = digits.startsWith('0') ? `62${digits.slice(1)}` : digits
+  return /^[1-9]\d{7,14}$/.test(full) ? full : undefined
+}
+
+/** Public address of a studio's logo; the key is in the address so a new logo isn't hidden by the browser cache. */
+export const studioLogoUrl = (studioId: string, logoKey: string | null) =>
+  logoKey ? `/api/public/studios/${studioId}/logo?v=${encodeURIComponent(logoKey.split('/').pop() ?? '')}` : null
 
 /** How long a new session's public link stays valid. */
 export const SESSION_DAYS = 10
@@ -124,8 +195,24 @@ export const storageKeys = {
   sessionFolder: (sessionId: string, kind: PhotoKind) => `sessions/${sessionId}/${kind}`,
   template: (templateId: string) => `templates/${templateId}.png`,
   takeVideo: (sessionId: string, takeId: string) => `sessions/${sessionId}/frame/${takeId}.mp4`,
+  /** A new name per upload, so a changed logo is never served from a cache */
+  studioLogo: (studioId: string, version: string) => `studios/${studioId}/logo-${version}.png`,
 }
 
 export function isExpired(s: Pick<Session, 'expires_at' | 'purged_at'>, now = Date.now()) {
   return s.purged_at !== null || new Date(s.expires_at).getTime() <= now
 }
+
+// Unguessable public slug, e.g. "k8Fq2xLm9a" (made by the API since phase 5; also temporary passwords).
+// No look-alike characters (0/O, 1/l/I).
+const SLUG_ALPHABET = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+export function randomSlug(length = 10) {
+  const bytes = crypto.getRandomValues(new Uint8Array(length))
+  return Array.from(bytes, (b) => SLUG_ALPHABET[b % SLUG_ALPHABET.length]).join('')
+}
+
+/** "+30 hari": a session's link is extended from the later of now and its current end */
+export const EXTEND_DAYS = 30
+/** Longest session name */
+export const SESSION_NAME_MAX = 120

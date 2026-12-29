@@ -1,23 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { AdminImage } from '../components/AdminImage'
 import { Composer } from '../components/Composer'
 import { QrCode } from '../components/QrCode'
-import { SessionStatus } from '../components/SessionStatus'
 import { TakeCard } from '../components/TakeCard'
+import { link as linkClass } from '../components/styles'
 import { Button, Card, ErrorText, Spinner } from '../components/ui'
 import { Uploader } from '../components/Uploader'
+import { useAllowed } from '../components/useStudio'
 import { VideoImporter } from '../components/VideoImporter'
 import { adminApi } from '../lib/api'
 import { downloadBlob } from '../lib/download'
-import { DAY_MS, formatDate, publicLink } from '../lib/format'
-import type { Photo, Session, Take, Template } from '../lib/shared'
+import { daysLeft, formatDate, publicLink } from '../lib/format'
+import { ownFirst } from '../lib/frames'
+import { EXTEND_DAYS, type Photo, type Session, type Take, type Template } from '../lib/shared'
 import { supabase } from '../lib/supabase'
-
-const EXTEND_DAYS = 30
+import { t } from '../lib/text'
 
 export function SessionDetail() {
   const { id } = useParams() as { id: string }
+  const allowed = useAllowed()
   const navigate = useNavigate()
   const [session, setSession] = useState<Session | null>(null)
   const [photos, setPhotos] = useState<Photo[]>([])
@@ -51,8 +53,8 @@ export function SessionDetail() {
   const link = publicLink(session.slug)
   const raw = photos.filter((p) => p.kind === 'raw')
   const framed = photos.filter((p) => p.kind === 'framed')
-  const photoFrames = templates.filter((t) => t.kind === 'photo')
-  const flipbookDesigns = templates.filter((t) => t.kind === 'flipbook')
+  const photoFrames = ownFirst(templates.filter((t) => t.kind === 'photo'))
+  const flipbookDesigns = ownFirst(templates.filter((t) => t.kind === 'flipbook'))
   const replaceTake = (t: Take) => setTakes((all) => all.map((x) => (x.id === t.id ? t : x)))
   const framesOf = (takeId: string) =>
     photos.filter((p) => p.take_id === takeId).sort((a, b) => (a.frame_index ?? 0) - (b.frame_index ?? 0))
@@ -60,24 +62,26 @@ export function SessionDetail() {
 
   async function extend() {
     if (!session) return
-    const base = Math.max(Date.now(), new Date(session.expires_at).getTime())
-    const expires_at = new Date(base + EXTEND_DAYS * DAY_MS).toISOString()
-    const { data, error } = await supabase.from('sessions').update({ expires_at }).eq('id', session.id).select().single()
-    if (error) setError(error)
-    else setSession(data)
+    try {
+      setSession(await adminApi.extendSession(session.id))
+    } catch (e) {
+      setError(e)
+    }
   }
 
   async function rename() {
     if (!session) return
-    const name = window.prompt('Session name', session.name)
+    const name = window.prompt(t.session.renamePrompt, session.name)
     if (name === null) return
-    const { data, error } = await supabase.from('sessions').update({ name: name.trim() }).eq('id', session.id).select().single()
-    if (error) setError(error)
-    else setSession(data)
+    try {
+      setSession(await adminApi.renameSession(session.id, name.trim()))
+    } catch (e) {
+      setError(e)
+    }
   }
 
   async function remove() {
-    if (!session || !window.confirm('Delete this session and all its photos? This cannot be undone.')) return
+    if (!session || !window.confirm(t.session.confirmDelete)) return
     try {
       await adminApi.deleteSession(session.id)
       navigate('/admin')
@@ -87,7 +91,7 @@ export function SessionDetail() {
   }
 
   async function removePhoto(p: Photo) {
-    if (!window.confirm('Delete this photo?')) return
+    if (!window.confirm(t.session.confirmDeletePhoto)) return
     try {
       await adminApi.deletePhoto(p.id)
       setPhotos((all) => all.filter((x) => x.id !== p.id))
@@ -97,7 +101,7 @@ export function SessionDetail() {
   }
 
   async function removeTake(take: Take) {
-    if (!window.confirm('Delete this flipbook take and all its pages?')) return
+    if (!window.confirm(t.session.confirmDeleteTake)) return
     try {
       await adminApi.deleteTake(take.id)
       setTakes((all) => all.filter((t) => t.id !== take.id))
@@ -113,70 +117,80 @@ export function SessionDetail() {
     setTimeout(() => setCopied(false), 1500)
   }
 
+  const open = !purged && daysLeft(session.expires_at) > 0
+  const created = formatDate(session.created_at)
+  const until = formatDate(session.expires_at)
+
+  // Layout from the approved mockup (Session detail · desktop). Rename/delete aren't in it, so they sit
+  // quietly next to the back link; the big QR opens from the QR itself and the gallery from the link.
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="mr-auto">
-          <Link to="/admin" className="text-sm text-stone-500 hover:text-stone-900">
-            ← Sessions
-          </Link>
-          <h1 className="font-display mt-1 flex flex-wrap items-center gap-x-3 text-2xl sm:text-3xl">
-            {session.name || 'Untitled session'}
-            <button type="button" onClick={rename} className="-my-2 px-1 py-2 text-sm font-normal text-stone-400 hover:text-stone-900">
-              rename
-            </button>
-          </h1>
-          <div className="mt-1 flex items-center gap-2 text-sm text-stone-500">
-            <SessionStatus session={session} />
-            <span>Link valid until {formatDate(session.expires_at)}</span>
-          </div>
-        </div>
-        <Button variant="secondary" onClick={extend} disabled={purged}>
-          +{EXTEND_DAYS} days
-        </Button>
-        <Button variant="danger" onClick={remove}>
-          Delete
-        </Button>
+    <div className="mx-auto max-w-[1040px]">
+      <div className="-mt-2 flex items-center gap-5 text-[15px] leading-[18px] font-semibold">
+        <Link to="/admin" className={`${linkClass} mr-auto`}>
+          {t.session.back}
+        </Link>
+        <button type="button" onClick={rename} className="text-muted hover:text-ink">
+          {t.session.rename}
+        </button>
+        <button type="button" onClick={remove} className="text-danger hover:underline">
+          {t.session.delete}
+        </button>
       </div>
+      <h1 className="font-display mt-3.5 text-[36px] leading-[42px] font-extrabold tracking-tight break-words sm:text-5xl sm:leading-[58px]">
+        {session.name || t.session.untitled}
+      </h1>
+      <p className="mt-1 leading-[19px] text-muted">{open ? t.session.meta(created, until) : t.session.metaClosed(created, until)}</p>
 
       <ErrorText error={error} />
 
-      <Card className="flex flex-col items-center gap-5 sm:flex-row">
-        <button type="button" onClick={() => setShowQr(true)} title="Show big QR for the customer">
-          <QrCode value={link} size={132} className="rounded-lg" />
+      <div className="mt-[31px] flex flex-col gap-5 rounded-xl bg-white p-5 ring-1 ring-line ring-inset sm:p-6 md:flex-row md:items-center md:gap-7">
+        <button
+          type="button"
+          onClick={() => setShowQr(true)}
+          title={t.session.showQrTitle}
+          aria-label={t.session.showQr}
+          className="shrink-0 cursor-zoom-in self-start"
+        >
+          <QrCode value={link} size={128} className="rounded-lg" />
         </button>
-        <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
-          <p className="text-sm text-stone-500">Customer link</p>
-          <p className="truncate font-mono text-sm">{link}</p>
-          <div className="flex flex-wrap justify-center gap-2 sm:justify-start">
-            <Button variant="secondary" onClick={copy}>
-              {copied ? 'Copied!' : 'Copy link'}
-            </Button>
-            <a href={link} target="_blank" rel="noreferrer">
-              <Button variant="secondary">Open gallery</Button>
-            </a>
-            <Button variant="secondary" onClick={() => setShowQr(true)}>
-              Show QR to customer
-            </Button>
-          </div>
+        <div className="min-w-0 flex-1 self-start md:pt-1">
+          <h2 className="font-display text-xl leading-6 font-bold">{t.session.link}</h2>
+          <a
+            href={link}
+            target="_blank"
+            rel="noreferrer"
+            title={t.session.open}
+            className="mt-2.5 block truncate text-lg leading-[22px] font-semibold text-cobalt hover:underline"
+          >
+            {link.replace(/^https?:\/\//, '')}
+          </a>
+          <p className="mt-2.5 text-[15px] leading-[18px] text-muted">{t.session.linkHint}</p>
         </div>
-      </Card>
+        <div className="flex shrink-0 flex-wrap gap-3 md:mr-14">
+          <Button variant="secondary" onClick={copy}>
+            {copied ? t.session.copied : t.session.copy}
+          </Button>
+          <Button variant="secondary" onClick={extend} disabled={purged}>
+            {t.session.extend(EXTEND_DAYS)}
+          </Button>
+        </div>
+      </div>
 
       {purged ? (
-        <Card>
-          <p className="text-sm text-stone-600">This session expired and its files were deleted.</p>
-        </Card>
+        <p className="mt-9 text-muted">{t.session.purged}</p>
       ) : (
         <>
-          <Card className="space-y-4">
-            <h2 className="font-display text-xl">
-              1. Photos & video <span className="text-base text-stone-400">({raw.length} photos)</span>
-            </h2>
-            <Uploader
-              sessionId={session.id}
-              onUploaded={(p) => setPhotos((all) => [...all, p])}
-              onVideo={setImporting}
-            />
+          <Section title={t.session.photosTitle}>
+            {allowed.create ? (
+              <Uploader
+                sessionId={session.id}
+                onUploaded={(p) => setPhotos((all) => [...all, p])}
+                // A plan without flipbooks still takes photos; a video gets the plan note instead of the importer
+                onVideo={allowed.flipbook ? setImporting : () => setError(new Error(t.plan.noFlipbook))}
+              />
+            ) : (
+              <PlanNote>{t.plan.cantCreate}</PlanNote>
+            )}
             {importing && (
               <VideoImporter
                 key={`${importing.name}-${importing.lastModified}-${importing.size}`}
@@ -193,53 +207,49 @@ export function SessionDetail() {
               />
             )}
             {raw.length > 0 && <PhotoGrid photos={raw} onDelete={removePhoto} />}
-          </Card>
+          </Section>
 
-          <Card className="space-y-4">
-            <h2 className="font-display text-xl">
-              2. Flipbook <span className="text-base text-stone-400">({takes.length} {takes.length === 1 ? 'take' : 'takes'})</span>
-            </h2>
+          <Section title={t.session.flipbookTitle}>
             {takes.length === 0 ? (
-              <p className="text-sm text-stone-500">
-                Drop a video above to turn it into flipbook pages. Takes show up here and play in the customer gallery.
-              </p>
+              <p className="text-muted">{t.session.flipbookEmpty}</p>
             ) : (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {takes.map((t) => (
-                  <TakeCard
-                    key={t.id}
-                    take={t}
-                    frames={framesOf(t.id)}
-                    designs={flipbookDesigns}
-                    sessionName={session.name}
-                    onChange={replaceTake}
-                    onDelete={() => removeTake(t)}
-                  />
-                ))}
-              </div>
+              takes.map((tk) => (
+                <TakeCard
+                  key={tk.id}
+                  take={tk}
+                  frames={framesOf(tk.id)}
+                  designs={flipbookDesigns}
+                  sessionName={session.name}
+                  onChange={replaceTake}
+                  onDelete={() => removeTake(tk)}
+                />
+              ))
             )}
-          </Card>
+          </Section>
 
-          <Card className="space-y-4">
-            <h2 className="font-display text-xl">3. Frame</h2>
-            <Composer
-              sessionId={session.id}
-              rawPhotos={raw}
-              templates={photoFrames}
-              onSaved={(p) => setPhotos((all) => [...all, p])}
-            />
-          </Card>
+          {/* Below the mockup's fold: same plain section style */}
+          <Section title={t.session.frameTitle}>
+            {allowed.create ? (
+              <Card>
+                <Composer
+                  sessionId={session.id}
+                  rawPhotos={raw}
+                  templates={photoFrames}
+                  onSaved={(p) => setPhotos((all) => [...all, p])}
+                />
+              </Card>
+            ) : (
+              <PlanNote>{t.plan.cantCreate}</PlanNote>
+            )}
+          </Section>
 
-          <Card className="space-y-4">
-            <h2 className="font-display text-xl">
-              4. Framed results <span className="text-base text-stone-400">({framed.length})</span>
-            </h2>
+          <Section title={t.session.resultsTitle}>
             {framed.length === 0 ? (
-              <p className="text-sm text-stone-500">Saved frames show up here and in the customer gallery.</p>
+              <p className="text-muted">{t.session.resultsEmpty}</p>
             ) : (
               <PhotoGrid photos={framed} onDelete={removePhoto} large />
             )}
-          </Card>
+          </Section>
         </>
       )}
 
@@ -248,12 +258,14 @@ export function SessionDetail() {
           className="fixed inset-0 z-50 grid place-items-center bg-white p-6"
           onClick={() => setShowQr(false)}
           role="dialog"
-          aria-label="QR code"
+          aria-label="QR"
         >
           <div className="text-center">
-            <p className="font-display text-3xl">Scan to get your photos</p>
+            <p className="font-display text-[32px] leading-[36px] font-extrabold tracking-tight sm:text-[40px] sm:leading-[44px]">
+              {t.session.qrTitle}
+            </p>
             <QrCode value={link} size={Math.min(window.innerWidth, window.innerHeight) * 0.6} className="mx-auto my-6" />
-            <p className="text-stone-500">Available until {formatDate(session.expires_at)} · tap anywhere to close</p>
+            <p className="text-muted">{t.session.qrNote(formatDate(session.expires_at))}</p>
           </div>
         </div>
       )}
@@ -261,9 +273,18 @@ export function SessionDetail() {
   )
 }
 
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mt-9 space-y-3.5">
+      <h2 className="font-display text-[28px] leading-[34px] font-extrabold tracking-tight">{title}</h2>
+      {children}
+    </section>
+  )
+}
+
 function PhotoGrid({ photos, onDelete, large }: { photos: Photo[]; onDelete: (p: Photo) => void; large?: boolean }) {
   return (
-    <div className={`grid gap-2 ${large ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-6' : 'grid-cols-3 sm:grid-cols-6 lg:grid-cols-8'}`}>
+    <div className={`grid gap-2 sm:gap-4 ${large ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3 sm:grid-cols-6'}`}>
       {photos.map((p) => (
         <PhotoTile key={p.id} photo={p} onDelete={onDelete} large={large} />
       ))}
@@ -276,23 +297,28 @@ function PhotoTile({ photo, onDelete, large }: { photo: Photo; onDelete: (p: Pho
     downloadBlob(await adminApi.photoBlob(photo.id, 'full'), `${photo.kind}-${photo.id.slice(0, 8)}.jpg`)
   }
   return (
-    <div className="group relative overflow-hidden rounded-lg bg-stone-100">
+    <div className="group relative overflow-hidden rounded-lg bg-quiet">
       <AdminImage
         id={photo.id}
         className={`w-full ${large ? 'object-contain' : 'aspect-square object-cover'}`}
       />
       <div className="absolute inset-x-1 bottom-1 flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100">
-        <button type="button" onClick={save} className="rounded-md bg-white/90 px-2 py-1 text-xs font-medium shadow">
-          Save
+        <button type="button" onClick={save} className="rounded-full bg-white px-3 py-1 text-xs font-bold text-ink shadow">
+          {t.session.photoSave}
         </button>
         <button
           type="button"
           onClick={() => onDelete(photo)}
-          className="rounded-md bg-white/90 px-2 py-1 text-xs font-medium text-red-700 shadow"
+          className="rounded-full bg-white px-3 py-1 text-xs font-bold text-danger shadow"
         >
-          Delete
+          {t.session.photoDelete}
         </button>
       </div>
     </div>
   )
+}
+
+/** Why something can't be added right now (the plan or the account's status) */
+function PlanNote({ children }: { children: ReactNode }) {
+  return <p className="rounded-xl bg-white p-5 text-[15px] leading-5 text-muted ring-1 ring-line ring-inset">{children}</p>
 }

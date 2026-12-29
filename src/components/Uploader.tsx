@@ -2,6 +2,7 @@ import { useRef, useState, type DragEvent } from 'react'
 import { adminApi } from '../lib/api'
 import { prepareUpload } from '../lib/image'
 import type { Photo } from '../lib/shared'
+import { t } from '../lib/text'
 import { Spinner } from './ui'
 
 const CONCURRENCY = 2
@@ -39,7 +40,7 @@ export function Uploader({
           onUploaded(await adminApi.uploadPhoto({ sessionId, kind: 'raw', ...prepared }))
         } catch (e) {
           console.error(e)
-          setFailed((prev) => [...prev, `${f.name}: ${e instanceof Error ? e.message : 'failed'}`])
+          setFailed((prev) => [...prev, `${f.name}: ${e instanceof Error ? e.message : t.uploader.failed}`])
         }
         setProgress((p) => p && { ...p, done: p.done + 1 })
       }
@@ -66,32 +67,28 @@ export function Uploader({
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
         disabled={!!progress}
-        className={`flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-8 text-sm transition-colors ${
-          over ? 'border-stone-900 bg-stone-100' : 'border-stone-300 bg-white hover:border-stone-500'
+        className={`flex min-h-[110px] w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${
+          over ? 'border-cobalt bg-cobalt-tint' : 'border-field bg-white hover:border-cobalt'
         }`}
       >
         {progress ? (
           <>
             <Spinner />
-            <span className="text-stone-600">
-              Uploading {progress.done} / {progress.total}…
-            </span>
-            <span className="h-1.5 w-48 overflow-hidden rounded-full bg-stone-200">
+            <span className="text-muted">{t.uploader.uploading(progress.done, progress.total)}</span>
+            <span className="h-1.5 w-48 overflow-hidden rounded-full bg-line">
               <span
-                className="block h-full bg-stone-900 transition-all"
+                className="block h-full bg-cobalt transition-all"
                 style={{ width: `${(progress.done / progress.total) * 100}%` }}
               />
             </span>
           </>
         ) : (
           <>
-            <span className="font-medium">
-              <span className="pointer-coarse:hidden">Drop photos or a video here, or click to choose</span>
-              <span className="hidden pointer-coarse:inline">Tap to choose photos or a video</span>
+            <span className="text-[17px] leading-5 font-semibold text-ink">
+              <span className="pointer-coarse:hidden">{t.uploader.drop}</span>
+              <span className="hidden pointer-coarse:inline">{t.uploader.tap}</span>
             </span>
-            <span className="text-stone-500">
-              Photos: JPEG or PNG, resized before upload. Video (MP4/MOV): turned into flipbook pages on this computer.
-            </span>
+            <span className="max-w-xl text-sm text-muted">{t.uploader.hint}</span>
           </>
         )}
       </button>
@@ -107,7 +104,7 @@ export function Uploader({
         }}
       />
       {failed.length > 0 && (
-        <ul className="mt-2 space-y-1 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+        <ul className="mt-3 space-y-1 rounded-xl bg-danger-tint px-4 py-3 text-sm text-danger">
           {failed.map((f) => (
             <li key={f}>{f}</li>
           ))}

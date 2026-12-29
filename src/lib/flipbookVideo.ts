@@ -4,6 +4,7 @@ import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_LOW, QUALI
 import { renderCover, renderPage, type PageDesign } from './flipbook'
 import { sizeOf } from './image'
 import { COVER_SECONDS, END_HOLD_SECONDS, MAX_UPLOAD_BYTES, type FlipbookCover } from './shared'
+import { t } from './text'
 
 /** Long edge of the video. Plenty for phones and keeps a 6 s take around 1–3 MB. */
 const VIDEO_MAX_EDGE = 1280
@@ -29,13 +30,13 @@ export async function makeFlipbookVideo(input: FlipbookVideoInput): Promise<Blob
   const height = even(natural.h * scale)
 
   if (typeof VideoEncoder === 'undefined' || !(await canEncodeVideo('avc', { width, height }))) {
-    throw new Error("This browser can't make MP4 videos. Use Chrome or Edge on the studio PC.")
+    throw new Error(t.video.noEncoder)
   }
 
   // Medium quality first; if it's over the upload limit, redo it at low quality.
   let blob = await encode(input, width, height, QUALITY_MEDIUM)
   if (blob.size > MAX_UPLOAD_BYTES) blob = await encode(input, width, height, QUALITY_LOW)
-  if (blob.size > MAX_UPLOAD_BYTES) throw new Error('The video is too large to upload. Trim the take.')
+  if (blob.size > MAX_UPLOAD_BYTES) throw new Error(t.video.tooLarge)
   return blob
 }
 
