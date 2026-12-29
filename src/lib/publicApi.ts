@@ -5,9 +5,12 @@ import { t } from './text'
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** The API's error code, e.g. 'view_only' (plan and account rules) */
+  code?: string
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -15,8 +18,9 @@ export class ApiError extends Error {
  * The error to show for a failed API call: Indonesian for the statuses staff and customers can actually
  * run into, else the server's own message (400s are about invalid input the screens already prevent).
  */
-export function apiError(status: number, body: { error?: string } | null) {
-  return new ApiError(status, t.common.status[status] ?? body?.error ?? t.common.requestFailed(status))
+export function apiError(status: number, body: { error?: string; code?: string } | null) {
+  const message = (body?.code && t.common.codes[body.code]) || t.common.status[status] || body?.error || t.common.requestFailed(status)
+  return new ApiError(status, message, body?.code)
 }
 
 export const publicApi = {

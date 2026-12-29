@@ -15,5 +15,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["server/app.ts", "server/storage.ts", "api", "src/lib/shared.ts"]
+  "include": ["server/app.ts", "server/storage.ts", "api", "src/lib/shared.ts", "src/lib/plans.ts"]
 }

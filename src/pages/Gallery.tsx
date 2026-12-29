@@ -189,10 +189,15 @@ function Shell({ studio, rule = false, children }: { studio?: PublicStudio; rule
   return (
     <div className="flex min-h-dvh flex-col bg-paper" style={style}>
       <div className="flex-1">{children}</div>
-      <footer className={`flex items-center justify-center gap-2 px-5 pt-9 ${rule ? 'border-t border-line' : ''} pb-[max(2.5rem,env(safe-area-inset-bottom))] text-[13px] text-muted`}>
-        <Mark className="h-4 w-auto" />
-        {t.brand.madeWith}
-      </footer>
+      {/* Pro can hide "Dibuat dengan Potreka"; the 404 page (no studio) always shows it */}
+      {studio?.brand === false ? (
+        <div className="pb-[max(2.5rem,env(safe-area-inset-bottom))]" />
+      ) : (
+        <footer className={`flex items-center justify-center gap-2 px-5 pt-9 ${rule ? 'border-t border-line' : ''} pb-[max(2.5rem,env(safe-area-inset-bottom))] text-[13px] text-muted`}>
+          <Mark className="h-4 w-auto" />
+          {t.brand.madeWith}
+        </footer>
+      )}
     </div>
   )
 }

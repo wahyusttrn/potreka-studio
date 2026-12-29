@@ -23,6 +23,23 @@ export interface Studio {
   created_at: string
 }
 
+/** Who the signed-in login is (GET /api/me) */
+export interface Me {
+  email: string
+  /** In PLATFORM_ADMIN_EMAILS: sees the platform pages, no studio */
+  platform: boolean
+  studio_id: string | null
+  /** A temporary password from the platform admin: the login must choose its own before anything else */
+  must_change_password: boolean
+  /** The studio's account is closed or suspended: its login can't be used */
+  blocked: 'closed' | 'suspended' | null
+}
+
+/** One studio as the platform admin sees it (GET /api/platform/studios[/:id]) */
+
+/** Shortest password a login may choose or be given (Supabase's own minimum is 6) */
+export const PASSWORD_MIN = 8
+
 export interface Session {
   id: string
   studio_id: string
@@ -103,6 +120,8 @@ export interface PublicStudio {
   whatsapp: string | null
   /** Address of the logo image; null = no logo */
   logo: string | null
+  /** Show "Dibuat dengan Potreka" (Pro can remove it) */
+  brand: boolean
 }
 
 /** What the public gallery endpoint returns. */
@@ -183,3 +202,17 @@ export const storageKeys = {
 export function isExpired(s: Pick<Session, 'expires_at' | 'purged_at'>, now = Date.now()) {
   return s.purged_at !== null || new Date(s.expires_at).getTime() <= now
 }
+
+// Unguessable public slug, e.g. "k8Fq2xLm9a" (made by the API since phase 5; also temporary passwords).
+// No look-alike characters (0/O, 1/l/I).
+const SLUG_ALPHABET = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+export function randomSlug(length = 10) {
+  const bytes = crypto.getRandomValues(new Uint8Array(length))
+  return Array.from(bytes, (b) => SLUG_ALPHABET[b % SLUG_ALPHABET.length]).join('')
+}
+
+/** "+30 hari": a session's link is extended from the later of now and its current end */
+export const EXTEND_DAYS = 30
+/** Longest session name */
+export const SESSION_NAME_MAX = 120

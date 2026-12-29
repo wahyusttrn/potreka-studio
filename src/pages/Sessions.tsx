@@ -5,10 +5,10 @@ import { SessionStatus } from '../components/SessionStatus'
 import { field } from '../components/styles'
 import { Button, ErrorText, Spinner } from '../components/ui'
 import { useMedia } from '../components/useMedia'
-import { useStudio } from '../components/useStudio'
+import { useAllowed, useStudio } from '../components/useStudio'
+import { adminApi } from '../lib/api'
 import { DAY_MS, daysLeft, formatDate, formatDayShort } from '../lib/format'
-import { PURGE_GRACE_DAYS, type Session } from '../lib/shared'
-import { randomSlug } from '../lib/slug'
+import { PURGE_GRACE_DAYS, SESSION_NAME_MAX, type Session } from '../lib/shared'
 import { supabase } from '../lib/supabase'
 import { t } from '../lib/text'
 
@@ -19,7 +19,9 @@ const SEARCH_FROM = 12
 
 export function Sessions() {
   const navigate = useNavigate()
-  const { studio } = useStudio()
+  const { studio, plan, reloadPlan } = useStudio()
+  const allowed = useAllowed()
+  const linkDays = Math.min(studio.session_days, plan.limits.linkDays)
   const [rows, setRows] = useState<Row[] | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [name, setName] = useState('')
@@ -47,18 +49,15 @@ export function Sessions() {
     e.preventDefault()
     setCreating(true)
     setError(null)
-    const { data, error } = await supabase
-      .from('sessions')
-      .insert({
-        slug: randomSlug(),
-        name: name.trim(),
-        expires_at: new Date(Date.now() + studio.session_days * DAY_MS).toISOString(),
-      })
-      .select()
-      .single()
-    setCreating(false)
-    if (error) return setError(error)
-    navigate(`/admin/sessions/${data.id}`)
+    try {
+      // Through the API: it applies the plan (status, monthly sessions, longest link)
+      const session = await adminApi.createSession(name.trim())
+      reloadPlan()
+      navigate(`/admin/sessions/${session.id}`)
+    } catch (err) {
+      setError(err)
+      setCreating(false)
+    }
   }
 
   const q = filter.trim().toLowerCase()
@@ -70,20 +69,23 @@ export function Sessions() {
       <h1 className="font-display text-[40px] leading-[48px] font-extrabold tracking-tight sm:text-5xl sm:leading-[58px]">
         {t.sessions.title}
       </h1>
-      <p className="mt-1 hidden leading-[19px] text-muted sm:block">{t.sessions.subtitle(studio.session_days)}</p>
+      <p className="mt-1 hidden leading-[19px] text-muted sm:block">{t.sessions.subtitle(linkDays)}</p>
 
       <form onSubmit={create} className="mt-5 flex flex-col gap-3 sm:mt-[27px] sm:flex-row sm:gap-5 sm:rounded-xl sm:bg-white sm:p-5 sm:ring-1 sm:ring-line sm:ring-inset">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           aria-label={t.sessions.newLabel}
+          maxLength={SESSION_NAME_MAX}
+          disabled={!allowed.session}
           placeholder={wide ? t.sessions.newPlaceholder : t.sessions.newPlaceholderShort}
           className={`${field} min-w-0 sm:flex-1`}
         />
-        <Button type="submit" disabled={creating} className="sm:w-40">
+        <Button type="submit" disabled={creating || !allowed.session} className="sm:w-40">
           {creating ? t.sessions.creating : t.sessions.create}
         </Button>
       </form>
+      {!allowed.session && <p className="mt-3 text-[15px] leading-5 text-muted">{allowed.create ? t.plan.sessionLimit : t.plan.cantCreate}</p>}
 
       <div className="mt-8 space-y-4">
         <ErrorText error={error} />

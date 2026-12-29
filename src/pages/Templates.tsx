@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { field, fieldSm } from '../components/styles'
 import { Button, Card, ErrorText, Field, Spinner } from '../components/ui'
+import { useAllowed, useStudio } from '../components/useStudio'
 import { adminApi, publicApi } from '../lib/api'
 import { FRAME_GROUPS, isPotreka } from '../lib/frames'
 import { detectSlots, loadImage, toBlob } from '../lib/image'
@@ -10,6 +11,7 @@ import { t } from '../lib/text'
 
 
 export function Templates() {
+  const { reloadPlan } = useStudio()
   const [templates, setTemplates] = useState<Template[] | null>(null)
   const [error, setError] = useState<unknown>(null)
 
@@ -26,6 +28,7 @@ export function Templates() {
     try {
       await adminApi.deleteTemplate(tpl.id)
       setTemplates((all) => all?.filter((x) => x.id !== tpl.id) ?? null)
+      reloadPlan()
     } catch (e) {
       setError(e)
     }
@@ -36,7 +39,12 @@ export function Templates() {
       <h1 className="font-display text-[40px] leading-[44px] font-extrabold tracking-tight sm:text-5xl sm:leading-[52px]">
         {t.nav.frames}
       </h1>
-      <NewTemplate onCreated={(tpl) => setTemplates((all) => [...(all ?? []), tpl])} />
+      <NewTemplate
+        onCreated={(tpl) => {
+          setTemplates((all) => [...(all ?? []), tpl])
+          reloadPlan()
+        }}
+      />
       <ErrorText error={error} />
       {!templates ? (
         <Spinner />
@@ -107,6 +115,8 @@ interface Draft {
 
 /** Upload a PNG/SVG frame with transparent holes → slots are detected automatically. */
 function NewTemplate({ onCreated }: { onCreated: (tpl: Template) => void }) {
+  const { plan } = useStudio()
+  const allowed = useAllowed()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -162,6 +172,7 @@ function NewTemplate({ onCreated }: { onCreated: (tpl: Template) => void }) {
     <Card className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-display mr-auto text-2xl leading-[30px] font-bold">{t.frames.addTitle}</h2>
+        {allowed.frame && (
         <label className="inline-flex min-h-12 cursor-pointer items-center rounded-full bg-cobalt-gradient px-6 py-3 text-base font-bold text-white hover:bg-cobalt-gradient-dark focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-cobalt">
           {t.frames.upload}
           <input
@@ -175,8 +186,11 @@ function NewTemplate({ onCreated }: { onCreated: (tpl: Template) => void }) {
             }}
           />
         </label>
+        )}
       </div>
-      <p className="max-w-[30rem] text-sm text-muted">{t.frames.help}</p>
+      <p className="max-w-[30rem] text-sm text-muted">
+        {allowed.frame ? t.frames.help : allowed.create ? t.plan.frameLimit(plan.limits.ownFrames ?? 0) : t.plan.cantCreate}
+      </p>
 
       <ErrorText error={error} />
 
@@ -211,8 +225,15 @@ function NewTemplate({ onCreated }: { onCreated: (tpl: Template) => void }) {
             <fieldset className="flex flex-wrap gap-4 text-sm">
               {(['photo', 'flipbook'] as const).map((k) => (
                 <label key={k} className="flex items-center gap-2">
-                  <input type="radio" checked={draft.kind === k} onChange={() => setDraft({ ...draft, kind: k })} className="size-4 accent-cobalt" />
+                  <input
+                    type="radio"
+                    checked={draft.kind === k}
+                    disabled={k === 'flipbook' && !plan.limits.flipbook}
+                    onChange={() => setDraft({ ...draft, kind: k })}
+                    className="size-4 accent-cobalt"
+                  />
                   {k === 'photo' ? t.frames.kindPhoto : t.frames.kindFlipbook}
+                  {k === 'flipbook' && !plan.limits.flipbook && <span className="text-muted">({t.plan.noFlipbook})</span>}
                 </label>
               ))}
             </fieldset>

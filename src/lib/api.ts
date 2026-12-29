@@ -1,6 +1,7 @@
 import { apiError } from './publicApi'
 import { supabase } from './supabase'
-import type { FlipbookCover, Photo, PhotoKind, PhotoVariant, Slot, Studio, Take, Template, TemplateKind } from './shared'
+import type { Cycle, Deal, PaymentMethod, PlanId, PlanSummary, PlatformStudio } from './plans'
+import type { FlipbookCover, Me, Photo, PhotoKind, PhotoVariant, Session, Slot, Studio, Take, Template, TemplateKind } from './shared'
 
 export { ApiError, publicApi } from './publicApi'
 
@@ -19,6 +20,49 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
   return (type.includes('application/json') ? res.json() : res.blob()) as Promise<T>
 }
 
+const jsonBody = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+// ── The signed-in login ───────────────────────────────────────────────────
+
+export const meApi = {
+  me: () => request<Me>('/api/me'),
+  /** The server signs every device out after a password change, so this one signs straight back in. */
+  async changePassword(password: string) {
+    const { data } = await supabase.auth.getSession()
+    const email = data.session?.user.email
+    await request<{ ok: true }>('/api/me/password', jsonBody('POST', { password }))
+    if (!email) return
+    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    if (error) throw error
+  },
+}
+
+// ── Platform admin ────────────────────────────────────────────────────────
+
+export const platformApi = {
+  studios: () => request<PlatformStudio[]>('/api/platform/studios'),
+  studio: (id: string) => request<PlatformStudio>(`/api/platform/studios/${id}`),
+  createStudio: (input: { name: string; email: string; password: string }) =>
+    request<PlatformStudio>('/api/platform/studios', jsonBody('POST', input)),
+  renameStudio: (id: string, name: string) => request<PlatformStudio>(`/api/platform/studios/${id}`, jsonBody('PATCH', { name })),
+  resetPassword: (id: string, password: string) =>
+    request<PlatformStudio>(`/api/platform/studios/${id}/password`, jsonBody('POST', { password })),
+  /** Plan, cycle, price, custom deal (dates as YYYY-MM-DD), trial end, note */
+  updateSubscription: (
+    id: string,
+    patch: { plan?: PlanId; cycle?: Cycle; price_idr?: number; overrides?: Omit<Deal, 'until'> & { until?: string | null }; trial_ends_at?: string | null; note?: string },
+  ) => request<PlatformStudio>(`/api/platform/studios/${id}/subscription`, jsonBody('PATCH', patch)),
+  recordPayment: (id: string, payment: { amount_idr: number; method: PaymentMethod; reference?: string; periods?: number }) =>
+    request<PlatformStudio>(`/api/platform/studios/${id}/payments`, jsonBody('POST', payment)),
+  /** pause needs `until` (YYYY-MM-DD) */
+  action: (id: string, action: 'pause' | 'resume' | 'suspend' | 'unsuspend' | 'close' | 'reopen', body: { until?: string } = {}) =>
+    request<PlatformStudio>(`/api/platform/studios/${id}/${action}`, jsonBody('POST', body)),
+}
+
 // ── Admin ─────────────────────────────────────────────────────────────────
 
 export interface UploadPhotoInput {
@@ -35,6 +79,12 @@ export interface UploadPhotoInput {
 }
 
 export const adminApi = {
+  /** Sessions go through the API (since phase 5) so the plan's limits apply */
+  createSession: (name: string) => request<Session>('/api/admin/sessions', jsonBody('POST', { name })),
+  renameSession: (id: string, name: string) => request<Session>(`/api/admin/sessions/${id}`, jsonBody('PATCH', { name })),
+  extendSession: (id: string) => request<Session>(`/api/admin/sessions/${id}`, jsonBody('PATCH', { extend: true })),
+  plan: () => request<PlanSummary>('/api/admin/plan'),
+
   uploadPhoto(input: UploadPhotoInput) {
     const form = new FormData()
     form.set('kind', input.kind)

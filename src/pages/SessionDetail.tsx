@@ -7,19 +7,19 @@ import { TakeCard } from '../components/TakeCard'
 import { link as linkClass } from '../components/styles'
 import { Button, Card, ErrorText, Spinner } from '../components/ui'
 import { Uploader } from '../components/Uploader'
+import { useAllowed } from '../components/useStudio'
 import { VideoImporter } from '../components/VideoImporter'
 import { adminApi } from '../lib/api'
 import { downloadBlob } from '../lib/download'
-import { DAY_MS, daysLeft, formatDate, publicLink } from '../lib/format'
+import { daysLeft, formatDate, publicLink } from '../lib/format'
 import { ownFirst } from '../lib/frames'
-import type { Photo, Session, Take, Template } from '../lib/shared'
+import { EXTEND_DAYS, type Photo, type Session, type Take, type Template } from '../lib/shared'
 import { supabase } from '../lib/supabase'
 import { t } from '../lib/text'
 
-const EXTEND_DAYS = 30
-
 export function SessionDetail() {
   const { id } = useParams() as { id: string }
+  const allowed = useAllowed()
   const navigate = useNavigate()
   const [session, setSession] = useState<Session | null>(null)
   const [photos, setPhotos] = useState<Photo[]>([])
@@ -62,20 +62,22 @@ export function SessionDetail() {
 
   async function extend() {
     if (!session) return
-    const base = Math.max(Date.now(), new Date(session.expires_at).getTime())
-    const expires_at = new Date(base + EXTEND_DAYS * DAY_MS).toISOString()
-    const { data, error } = await supabase.from('sessions').update({ expires_at }).eq('id', session.id).select().single()
-    if (error) setError(error)
-    else setSession(data)
+    try {
+      setSession(await adminApi.extendSession(session.id))
+    } catch (e) {
+      setError(e)
+    }
   }
 
   async function rename() {
     if (!session) return
     const name = window.prompt(t.session.renamePrompt, session.name)
     if (name === null) return
-    const { data, error } = await supabase.from('sessions').update({ name: name.trim() }).eq('id', session.id).select().single()
-    if (error) setError(error)
-    else setSession(data)
+    try {
+      setSession(await adminApi.renameSession(session.id, name.trim()))
+    } catch (e) {
+      setError(e)
+    }
   }
 
   async function remove() {
@@ -179,11 +181,16 @@ export function SessionDetail() {
       ) : (
         <>
           <Section title={t.session.photosTitle}>
-            <Uploader
-              sessionId={session.id}
-              onUploaded={(p) => setPhotos((all) => [...all, p])}
-              onVideo={setImporting}
-            />
+            {allowed.create ? (
+              <Uploader
+                sessionId={session.id}
+                onUploaded={(p) => setPhotos((all) => [...all, p])}
+                // A plan without flipbooks still takes photos; a video gets the plan note instead of the importer
+                onVideo={allowed.flipbook ? setImporting : () => setError(new Error(t.plan.noFlipbook))}
+              />
+            ) : (
+              <PlanNote>{t.plan.cantCreate}</PlanNote>
+            )}
             {importing && (
               <VideoImporter
                 key={`${importing.name}-${importing.lastModified}-${importing.size}`}
@@ -222,14 +229,18 @@ export function SessionDetail() {
 
           {/* Below the mockup's fold: same plain section style */}
           <Section title={t.session.frameTitle}>
-            <Card>
-              <Composer
-                sessionId={session.id}
-                rawPhotos={raw}
-                templates={photoFrames}
-                onSaved={(p) => setPhotos((all) => [...all, p])}
-              />
-            </Card>
+            {allowed.create ? (
+              <Card>
+                <Composer
+                  sessionId={session.id}
+                  rawPhotos={raw}
+                  templates={photoFrames}
+                  onSaved={(p) => setPhotos((all) => [...all, p])}
+                />
+              </Card>
+            ) : (
+              <PlanNote>{t.plan.cantCreate}</PlanNote>
+            )}
           </Section>
 
           <Section title={t.session.resultsTitle}>
@@ -305,4 +316,9 @@ function PhotoTile({ photo, onDelete, large }: { photo: Photo; onDelete: (p: Pho
       </div>
     </div>
   )
+}
+
+/** Why something can't be added right now (the plan or the account's status) */
+function PlanNote({ children }: { children: ReactNode }) {
+  return <p className="rounded-xl bg-white p-5 text-[15px] leading-5 text-muted ring-1 ring-line ring-inset">{children}</p>
 }

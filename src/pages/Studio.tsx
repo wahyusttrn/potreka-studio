@@ -3,19 +3,19 @@ import { Mark } from '../components/Logo'
 import { field } from '../components/styles'
 import { Button, Card, ErrorText, Field, Spinner } from '../components/ui'
 import { useStudio } from '../components/useStudio'
-import { adminApi } from '../lib/api'
+import { adminApi, meApi } from '../lib/api'
 import { accentVars } from '../lib/color'
 import { DAY_MS, formatDayMonth } from '../lib/format'
 import { decode, toBlob } from '../lib/image'
 import {
   DEFAULT_ACCENT,
   LOGO_MAX_EDGE,
+  PASSWORD_MIN,
   SESSION_DAYS_RANGE,
   isHexColor,
   normalizeWhatsapp,
   studioLogoUrl,
 } from '../lib/shared'
-import { supabase } from '../lib/supabase'
 import { t } from '../lib/text'
 
 /** Logo as a PNG at most LOGO_MAX_EDGE wide/tall (keeps transparency; JPEG/WebP end up the same). */
@@ -31,7 +31,9 @@ async function logoPng(file: File): Promise<Blob> {
 }
 
 export function Studio() {
-  const { studio, setStudio } = useStudio()
+  const { studio, setStudio, plan } = useStudio()
+  const accentAllowed = plan.limits.accent
+  const maxDays = Math.min(SESSION_DAYS_RANGE.max, plan.limits.linkDays)
   const [name, setName] = useState(studio.name)
   const [accent, setAccent] = useState(studio.accent ?? '')
   const [whatsapp, setWhatsapp] = useState(studio.whatsapp ?? '')
@@ -44,7 +46,7 @@ export function Studio() {
   const accentOk = accent === '' || isHexColor(accent)
   const wa = normalizeWhatsapp(whatsapp)
   const daysNum = Number(days)
-  const daysOk = Number.isInteger(daysNum) && daysNum >= SESSION_DAYS_RANGE.min && daysNum <= SESSION_DAYS_RANGE.max
+  const daysOk = Number.isInteger(daysNum) && daysNum >= SESSION_DAYS_RANGE.min && daysNum <= maxDays
 
   async function save(e: FormEvent) {
     e.preventDefault()
@@ -52,12 +54,13 @@ export function Studio() {
     if (!name.trim()) return setError(t.studio.nameRequired)
     if (!accentOk) return setError(t.studio.accentInvalid)
     if (wa === undefined) return setError(t.studio.whatsappInvalid)
-    if (!daysOk) return setError(`${t.studio.sessionDays}: ${SESSION_DAYS_RANGE.min}–${SESSION_DAYS_RANGE.max} ${t.studio.days}`)
+    if (!daysOk) return setError(`${t.studio.sessionDays}: ${SESSION_DAYS_RANGE.min}–${maxDays} ${t.studio.days}`)
     setSaving(true)
     try {
       const updated = await adminApi.updateStudio({
         name: name.trim(),
-        accent: accent ? accent.toLowerCase() : null,
+        // Without the plan's own colour the saved one is kept as it is (used again after an upgrade)
+        ...(accentAllowed ? { accent: accent ? accent.toLowerCase() : null } : {}),
         whatsapp: wa,
         session_days: daysNum,
       })
@@ -86,7 +89,7 @@ export function Studio() {
   }
 
   const logo = studioLogoUrl(studio.id, studio.logo_key)
-  const previewAccent = accentOk && accent ? accent : null
+  const previewAccent = accentAllowed && accentOk && accent ? accent : null
 
   return (
     <div className="space-y-8">
@@ -134,12 +137,13 @@ export function Studio() {
                 <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required className={field} />
               </Field>
 
-              <Field label={t.studio.accent} hint={accentOk ? t.studio.accentHint : t.studio.accentInvalid}>
+              <Field label={t.studio.accent} hint={!accentAllowed ? t.plan.noAccent : accentOk ? t.studio.accentHint : t.studio.accentInvalid}>
                 <span className="flex gap-2">
                   <input
                     type="color"
                     value={previewAccent ?? DEFAULT_ACCENT}
                     onChange={(e) => setAccent(e.target.value)}
+                    disabled={!accentAllowed}
                     aria-label={t.studio.accent}
                     className="h-12 w-14 shrink-0 cursor-pointer rounded-xl border border-field bg-white p-1"
                   />
@@ -148,12 +152,13 @@ export function Studio() {
                     onChange={(e) => setAccent(e.target.value.trim())}
                     placeholder={DEFAULT_ACCENT}
                     maxLength={7}
+                    disabled={!accentAllowed}
                     className={`${field} font-mono`}
                     aria-invalid={!accentOk}
                   />
                 </span>
               </Field>
-              {accent && (
+              {accent && accentAllowed && (
                 <Button variant="ghost" size="sm" onClick={() => setAccent('')} className="-mt-4 -ml-4">
                   {t.studio.accentDefault}
                 </Button>
@@ -176,7 +181,7 @@ export function Studio() {
                   <input
                     type="number"
                     min={SESSION_DAYS_RANGE.min}
-                    max={SESSION_DAYS_RANGE.max}
+                    max={maxDays}
                     value={days}
                     onChange={(e) => setDays(e.target.value)}
                     className={`${field} tabular-nums`}
@@ -195,7 +200,13 @@ export function Studio() {
           <PasswordCard />
         </div>
 
-        <GalleryPreview name={name.trim() || studio.name} logo={logo} accent={previewAccent} days={daysOk ? daysNum : studio.session_days} />
+        <GalleryPreview
+          name={name.trim() || studio.name}
+          logo={logo}
+          accent={previewAccent}
+          days={daysOk ? daysNum : Math.min(studio.session_days, maxDays)}
+          brand={!plan.limits.removeBrand}
+        />
       </div>
     </div>
   )
@@ -211,13 +222,17 @@ function PasswordCard() {
     e.preventDefault()
     setError(null)
     setDone(false)
-    if (password.length < 8) return setError(t.studio.passwordShort)
+    if (password.length < PASSWORD_MIN) return setError(t.studio.passwordShort)
     setBusy(true)
-    const { error } = await supabase.auth.updateUser({ password })
+    try {
+      // Through the API: it also signs out every other device that knew the old password
+      await meApi.changePassword(password)
+      setPassword('')
+      setDone(true)
+    } catch (err) {
+      setError(err)
+    }
     setBusy(false)
-    if (error) return setError(error)
-    setPassword('')
-    setDone(true)
   }
 
   return (
@@ -244,7 +259,7 @@ function PasswordCard() {
 }
 
 /** A small copy of the customer gallery, redrawn while typing */
-function GalleryPreview({ name, logo, accent, days }: { name: string; logo: string | null; accent: string | null; days: number }) {
+function GalleryPreview({ name, logo, accent, days, brand }: { name: string; logo: string | null; accent: string | null; days: number; brand: boolean }) {
   // Captured once: the preview only needs today's date
   const [today] = useState(() => Date.now())
   const style = accentVars(accent) as CSSProperties
@@ -271,10 +286,12 @@ function GalleryPreview({ name, logo, accent, days }: { name: string; logo: stri
             <div key={i} className="aspect-square rounded-md bg-quiet" />
           ))}
         </div>
-        <p className="mt-5 flex items-center justify-center gap-1.5 text-xs text-muted">
-          <Mark className="h-3 w-auto" />
-          {t.brand.madeWith}
-        </p>
+        {brand && (
+          <p className="mt-5 flex items-center justify-center gap-1.5 text-xs text-muted">
+            <Mark className="h-3 w-auto" />
+            {t.brand.madeWith}
+          </p>
+        )}
       </div>
     </aside>
   )

@@ -35,6 +35,16 @@ export function daysLeft(iso: string, now = Date.now()) {
  * preview or old address still points at the live site; without it, the address the admin is open on.
  */
 export function publicLink(slug: string) {
+  return appLink(`/s/${slug}`)
+}
+
+/** An address in the app on the same base as gallery links (e.g. the login page in a message to a studio) */
+export function appLink(path: string) {
   const base = (import.meta.env.VITE_PUBLIC_URL as string | undefined)?.trim().replace(/\/+$/, '') || window.location.origin
-  return `${base}/s/${slug}`
+  return `${base}${path}`
+}
+
+/** "Rp200.000" */
+export function formatRupiah(n: number) {
+  return `Rp${n.toLocaleString('id-ID')}`
 }

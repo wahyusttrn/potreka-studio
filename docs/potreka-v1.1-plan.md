@@ -237,7 +237,7 @@ Supabase's built-in email only sends to members of our own Supabase team, so it 
 later. For v1.1:
 
 1. In the platform admin, Wahyu creates the studio with an email and a **temporary password**.
-2. He sends the studio the email and temporary password on WhatsApp.
+2. Wahyu sends the studio the email and temporary password on WhatsApp (the platform admin shows the message ready to copy).
 3. On the first sign-in, the studio must choose its own password. Wahyu never knows it.
 
 - **Forgotten password:** Wahyu sets a new temporary password in the platform admin, and the same first-sign-in step follows.
@@ -450,7 +450,8 @@ Each phase ends with something to look at and approve. Sizes are relative.
       `.env.live.local`. Both files are ignored by git.
 - [x] On Vercel, **Production** keeps the current project until launch; **Preview** gets the build keys. Do this **before pushing
       `v1.1`**, otherwise its preview could use live data.
-- [ ] Add made-up data: two studios with a login each, a platform admin login, a few sessions. No real customer photos.
+- [x] Add made-up data: two studios with a login each, a platform admin login, a few sessions. No real customer photos.
+  (platform admin `platform@example.com` added 2026-12-29; logins in `.demo-logins.local`)
 - [x] Tag today's live version `v1.0.0` (commit `e0131ec`).
 - [ ] **Wahyu, before "Potreka" appears in any post:** check PDKI (classes 9, 41, 42), then take `@potreka` on Instagram and TikTok
       and register `potreka.id` and `potreka.com`.
@@ -490,13 +491,15 @@ Done 2026-12-28: 14/14 browser checks at 390 px.
 - [x] All text in Indonesian, in `src/lib/text.ts`.
 
 ### Phase 4 · Platform admin: studios and logins (medium)
-- [ ] Platform pages: list of studios, one studio, create a studio with its login and temporary password, usage.
-- [ ] First-sign-in password step, password reset by Wahyu, change password in Studio settings.
+- [x] Platform pages: list of studios, one studio, create a studio with its login and temporary password, usage. (2026-12-29:
+  `/platform`, `/platform/studios/:id`; plan, payment and pause columns come with phase 5)
+- [x] First-sign-in password step, password reset by Wahyu, change password in Studio settings. The API refuses studio
+  routes while the password is temporary; every change signs out all devices. `pnpm test:isolation` 120 checks, browser 23.
 
 ### Phase 5 · Plans and pausing (medium)
-- [ ] The three tables, `plans.ts`, and one "is this allowed now?" check in the API, with tests for every status.
-- [ ] Creating and extending sessions through the API.
-- [ ] The studio's Plan page (view only). Platform pages: record payment, change plan, custom deal, pause, resume, extend
+- [x] The three tables, `plans.ts`, and one "is this allowed now?" check in the API, with tests for every status.
+- [x] Creating and extending sessions through the API.
+- [x] The studio's Plan page (view only). Platform pages: record payment, change plan, custom deal, pause, resume, extend
       trial, suspend, close.
 
 **Result:** a studio can be tried, paid for, paused, resumed and closed, all without touching the database.
@@ -513,6 +516,10 @@ Done 2026-12-28: 14/14 browser checks at 390 px.
 - [ ] One page of terms and a privacy note: price, pausing, cancelling, who owns the photos, when they're deleted.
 - [ ] Ask a tax adviser how to invoice as an individual.
 - [ ] Show the packages to the current studio and 3 to 5 others, and adjust prices before publishing them.
+- [ ] Get a Potreka WhatsApp number and link it on the studio's Paket page (it now says "hubungi Potreka lewat WhatsApp" with
+      no number or link).
+- [ ] Deleting a closed studio's data 30 days after closing is done by hand for now (galleries stay open until their own date,
+      the login is blocked at once). Automate it, or write down the steps, before the first studio closes.
 
 ---
 

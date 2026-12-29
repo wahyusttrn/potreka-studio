@@ -42,8 +42,9 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
      **Re-run it whenever it changes** (e.g. after pulling the flipbook update, which added the `takes` table).
    - Authentication → Sign In / Providers → **turn off "Allow new users to sign up"**.
      Logins are made together with their studio, so this matters.
-   - Each studio needs a `studios` row and one login linked to it in `studio_logins` (the platform admin screens for this
-     come in v1.1 phase 4; until then, with the service key). A login without a studio sees a "No studio" notice.
+   - Studios and their logins are made in the **platform admin** (`/platform`), by a login listed in `PLATFORM_ADMIN_EMAILS`.
+     The first platform admin login itself is made once in Supabase → Authentication → Add user (auto-confirm).
+     A login without a studio sees a "No studio" notice.
 3. **Env**: fill in `.env` (copy of `.env.example`). One file serves both the browser build and the API in dev.
    Use the new `sb_publishable_…` / `sb_secret_…` keys, not the legacy anon/service_role JWTs (retired in 2027):
 
@@ -80,7 +81,8 @@ project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.
 | `pnpm dev` | Vite dev server, including `/api/*` |
 | `pnpm build` | Typecheck everything, then build the SPA into `dist/` |
 | `pnpm typecheck` | `tsc -b` over app, API and Vite config |
-| `pnpm test:isolation` | Prove studios can't see each other's data (database, every admin route, studio settings; 81 checks). Test projects only: needs `ISOLATION_TEST_PROJECT` in `.env`; makes and deletes its own studios and logins |
+| `pnpm test:plans` | The plan rules (account status from dates, limits, deals, prices, payment periods; 34 checks, no network) |
+| `pnpm test:isolation` | Prove studios can't see each other's data and the plans are enforced (database, every admin route, studio settings, platform admin, passwords, plan statuses and limits; 194 checks). Test projects only: needs `ISOLATION_TEST_PROJECT` in `.env`; makes and deletes its own studios and logins |
 | `pnpm migrate:r2` | Copy all files in use from Supabase Storage to R2 (skips what's already there; `--check` = report only) |
 | `pnpm lint` | oxlint |
 | `pnpm preview` | Serve the production build locally (static only, no `/api`) |
@@ -119,7 +121,16 @@ project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.
 4. Expired links show "Galeri ini sudah ditutup" with a **Chat studio di WhatsApp** button (if the studio set a number).
    **+30 hari** extends (e.g. after the customer pays).
 5. **Studio** (`/admin/studio`): logo, name, colour, WhatsApp number and how many days new links last, with a live preview
-   of the customer gallery; plus a password change.
+   of the customer gallery; plus a password change (signs out the studio's other devices).
+6. **Platform admin** (`/platform`, Potreka staff only): every studio with its login and usage. **Studio baru** makes a studio
+   and its login with a temporary password and shows a WhatsApp message to send; on its first sign-in the studio must choose
+   its own password before anything else. **Atur ulang sandi** on a studio's page gives a new temporary password (forgotten
+   password) and signs that studio out everywhere.
+7. **Plans** (v1.1 phase 5): packages and limits live in `src/lib/plans.ts`. Every studio starts with a 14-day trial of the
+   Studio plan. The studio sees its plan under **Paket** (no prices). On a studio's platform page: **Catat pembayaran** moves the
+   paid date, **Ubah paket**, **Penawaran khusus** (e.g. a founder price), **Jeda** (14–90 days, paid days kept), **Tangguhkan**
+   and **Tutup akun**. Status follows the dates: 7 days after the paid date the studio becomes view only (galleries keep working).
+   The list shows who to remind this week, with a WhatsApp link.
    `PURGE_GRACE_DAYS` (default 3) after expiry, the daily cron deletes the files from storage.
 
 ## Deploy (Vercel)

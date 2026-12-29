@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
+import { adminApi } from '../lib/api'
+import type { PlanSummary } from '../lib/plans'
 import type { Studio } from '../lib/shared'
 import { supabase } from '../lib/supabase'
 import { t } from '../lib/text'
 import { Logo, Mark } from './Logo'
+import { PlanBanner } from './PlanBanner'
 import { Button, Card, ErrorText, Spinner } from './ui'
 import type { StudioContext } from './useStudio'
 
@@ -11,6 +14,7 @@ const NAV = [
   { to: '/admin', end: true, label: t.nav.sessions },
   { to: '/admin/templates', end: false, label: t.nav.frames },
   { to: '/admin/studio', end: false, label: t.nav.studio },
+  { to: '/admin/paket', end: false, label: t.nav.plan },
 ]
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
@@ -26,6 +30,8 @@ const menuLinkClass = ({ isActive }: { isActive: boolean }) =>
 export function AdminLayout() {
   // undefined = loading, null = this login has no studio (the database only shows a login its own studio)
   const [studio, setStudio] = useState<Studio | null | undefined>(undefined)
+  const [plan, setPlan] = useState<PlanSummary | null>(null)
+  const [planVersion, setPlanVersion] = useState(0)
   const [error, setError] = useState<unknown>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const { pathname } = useLocation()
@@ -52,6 +58,17 @@ export function AdminLayout() {
     }
   }, [])
 
+  useEffect(() => {
+    let alive = true
+    adminApi.plan().then(
+      (p) => alive && setPlan(p),
+      (e) => alive && setError(e),
+    )
+    return () => {
+      alive = false
+    }
+  }, [planVersion])
+
   const logout = () => supabase.auth.signOut()
   // A session's own page belongs under "Sesi" (its route isn't nested under /admin's index)
   const inSessions = (to: string) => to === '/admin' && pathname.startsWith('/admin/sessions/')
@@ -71,7 +88,8 @@ export function AdminLayout() {
     )
   }
 
-  const context: StudioContext | null = studio ? { studio, setStudio } : null
+  const context: StudioContext | null =
+    studio && plan ? { studio, setStudio, plan, reloadPlan: () => setPlanVersion((v) => v + 1) } : null
 
   return (
     <div className="min-h-dvh">
@@ -123,6 +141,7 @@ export function AdminLayout() {
           </nav>
         )}
       </header>
+      {context && <PlanBanner studio={studio!.name} plan={plan!} />}
       <main className="mx-auto max-w-6xl px-5 pt-7 pb-10 sm:px-6 sm:pt-10">
         {error ? <ErrorText error={error} /> : context ? <Outlet context={context} /> : <Spinner />}
       </main>

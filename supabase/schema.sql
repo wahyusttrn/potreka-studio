@@ -154,6 +154,103 @@ drop trigger if exists takes_frame_studio on public.takes;
 create trigger takes_frame_studio before insert or update of design_template_id, session_id on public.takes
   for each row execute function public.check_frame_studio();
 
+-- ── Plans and payments (v1.1 phase 5) ────────────────────────────────────────
+-- Kept apart from studios on purpose: a studio may edit its own studio row, so a plan stored there could
+-- be raised by the studio itself. Logins can't read these three tables at all (no grants, no policies);
+-- the API gives them a summary. Status is worked out from the dates (src/lib/plans.ts), never stored.
+create table if not exists public.subscriptions (
+  studio_id     uuid primary key references public.studios(id) on delete cascade,
+  plan          text not null default 'studio' check (plan in ('starter', 'studio', 'pro')),
+  cycle         text not null default 'month' check (cycle in ('month', 'year')),
+  price_idr     integer not null default 299000 check (price_idr >= 0),   -- saved per studio: new prices don't change it
+  trial_ends_at timestamptz,
+  paid_until    timestamptz,
+  paused_at     timestamptz,
+  pause_until   timestamptz,
+  suspended_at  timestamptz,
+  cancelled_at  timestamptz,
+  overrides     jsonb not null default '{}'::jsonb,                        -- custom deal: price, limits, features, until
+  note          text,
+  created_at    timestamptz not null default now()
+);
+
+create table if not exists public.payments (
+  id          uuid primary key default gen_random_uuid(),
+  studio_id   uuid not null references public.studios(id) on delete cascade,
+  amount_idr  integer not null check (amount_idr >= 0),
+  method      text not null check (method in ('qris', 'transfer', 'cash', 'other')),
+  reference   text,
+  period_from timestamptz not null,
+  period_to   timestamptz not null,
+  paid_at     timestamptz not null default now(),
+  recorded_by text not null
+);
+create index if not exists payments_studio_idx on public.payments (studio_id, paid_at desc);
+
+-- History: who changed what and when (plan, deal, pause, payment, suspend, close…)
+create table if not exists public.subscription_events (
+  id         uuid primary key default gen_random_uuid(),
+  studio_id  uuid not null references public.studios(id) on delete cascade,
+  action     text not null,
+  details    jsonb not null default '{}'::jsonb,
+  actor      text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists subscription_events_studio_idx on public.subscription_events (studio_id, created_at desc);
+
+-- Every studio starts with a 14-day trial of the Studio plan, ending at 04:00 Jakarta time (never during opening hours).
+-- A trigger, so a studio made any other way (tests, scripts) still gets its row.
+create or replace function public.trial_end() returns timestamptz
+  language sql stable set search_path = ''
+  as $$ select ((date_trunc('day', now() at time zone 'Asia/Jakarta') + interval '15 days 4 hours')
+                at time zone 'Asia/Jakarta') $$;
+create or replace function public.start_trial() returns trigger
+  language plpgsql security definer set search_path = ''
+  as $$ begin
+    insert into public.subscriptions (studio_id, trial_ends_at) values (new.id, public.trial_end())
+    on conflict (studio_id) do nothing;
+    return new;
+  end $$;
+drop trigger if exists studios_start_trial on public.studios;
+create trigger studios_start_trial after insert on public.studios
+  for each row execute function public.start_trial();
+-- Studios made before this table existed
+insert into public.subscriptions (studio_id, trial_ends_at)
+select id, public.trial_end() from public.studios
+on conflict (studio_id) do nothing;
+
+-- ── Functions only the API (service role) may call ──────────────────────────
+-- Sign a login out on every device: after its password is changed or reset by the platform admin.
+-- Deleting the sessions also deletes their refresh tokens, and the API's getUser rejects the old tokens.
+create or replace function public.sign_out_everywhere(uid uuid) returns void
+  language sql security definer set search_path = ''
+  as $$ delete from auth.sessions where user_id = uid $$;
+
+-- Usage per studio for the platform admin, in one query (counting rows in the API would hit the
+-- 1000-row limit as sessions pile up; purged sessions keep their row).
+create or replace function public.studio_usage(since timestamptz)
+  returns table (studio_id uuid, sessions_total bigint, sessions_since bigint, sessions_open bigint,
+                 last_session_at timestamptz, own_frames bigint)
+  language sql stable security definer set search_path = ''
+  as $$
+    select st.id, coalesce(se.total, 0), coalesce(se.since_n, 0), coalesce(se.open_n, 0), se.last_at,
+           coalesce(fr.n, 0)
+    from public.studios st
+    left join (select s.studio_id, count(*) as total,
+                      count(*) filter (where s.created_at >= since) as since_n,
+                      count(*) filter (where s.purged_at is null and s.expires_at > now()) as open_n,
+                      max(s.created_at) as last_at
+               from public.sessions s group by s.studio_id) se on se.studio_id = st.id
+    left join (select t.studio_id, count(*) as n from public.templates t
+               where t.studio_id is not null group by t.studio_id) fr on fr.studio_id = st.id
+  $$;
+
+revoke all on function public.sign_out_everywhere(uuid) from public, anon, authenticated;
+revoke all on function public.start_trial() from public, anon, authenticated;
+revoke all on function public.studio_usage(timestamptz) from public, anon, authenticated;
+grant execute on function public.sign_out_everywhere(uuid) to service_role;
+grant execute on function public.studio_usage(timestamptz) to service_role;
+
 -- ── Row Level Security (v1.1: each studio sees only its own) ─────────────────
 -- The admin UI reads with the studio login's own token. Everything else is written by the API (service
 -- role) after it has checked the item belongs to the login's studio. The public gallery never touches
@@ -166,14 +263,18 @@ alter table public.sessions      enable row level security;
 alter table public.templates     enable row level security;
 alter table public.photos        enable row level security;
 alter table public.takes         enable row level security;
+alter table public.subscriptions enable row level security;
+alter table public.payments      enable row level security;
+alter table public.subscription_events enable row level security;
 
--- Table rights first (policies only narrow them down): logins may read, and change only a session's
--- name and expiry date. Creating a session gives slug/name/expires_at; studio_id comes from the default.
-revoke all on public.studios, public.studio_logins, public.sessions, public.templates, public.photos, public.takes
+-- Table rights first (policies only narrow them down): logins may only read. Since phase 5 sessions are
+-- created, renamed and extended through the API too, so the plan's limits can't be skipped.
+-- The plan tables get no rights at all: only the API (service role) reads and writes them.
+revoke all on public.studios, public.studio_logins, public.sessions, public.templates, public.photos, public.takes,
+  public.subscriptions, public.payments, public.subscription_events
   from anon, authenticated;
 grant select on public.studios, public.studio_logins, public.sessions, public.templates, public.photos, public.takes
   to authenticated;
-grant insert (slug, name, expires_at), update (name, expires_at) on public.sessions to authenticated;
 
 -- v1.0 policies ("any logged-in user can do everything")
 drop policy if exists "staff all sessions"  on public.sessions;
@@ -193,9 +294,8 @@ create policy "own studio" on public.studios for select to authenticated
   using (id = (select public.my_studio_id()));
 create policy "own login" on public.studio_logins for select to authenticated
   using (user_id = (select auth.uid()));
-create policy "own sessions" on public.sessions for all to authenticated
-  using (studio_id = (select public.my_studio_id()))
-  with check (studio_id = (select public.my_studio_id()));
+create policy "own sessions" on public.sessions for select to authenticated
+  using (studio_id = (select public.my_studio_id()));
 create policy "own and potreka templates" on public.templates for select to authenticated
   using ((select public.my_studio_id()) is not null
          and (studio_id is null or studio_id = (select public.my_studio_id())));

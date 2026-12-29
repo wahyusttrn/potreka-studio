@@ -84,10 +84,13 @@ async function login(who: string, studioId?: string) {
   if (error) throw error
   made.users.push(data.user.id)
   if (studioId) await one(sb.from('studio_logins').insert({ user_id: data.user.id, studio_id: studioId, must_change_password: false }))
-  const anon = createClient(URL_, ANON, noSession)
-  const { data: s, error: e } = await anon.auth.signInWithPassword({ email: email(who), password })
-  if (e) throw e
-  return { id: data.user.id, token: s.session!.access_token }
+  return { id: data.user.id, token: await signIn(email(who), password) }
+}
+
+async function signIn(address: string, password: string) {
+  const { data, error } = await createClient(URL_, ANON, noSession).auth.signInWithPassword({ email: address, password })
+  if (error) throw error
+  return data.session!.access_token
 }
 
 try {
@@ -148,15 +151,24 @@ try {
 
   const insB = await dbA.from('sessions').insert({ slug: `isox${run}`, name: 'x', studio_id: B }).select()
   check("A can't add a session to B", !!insB.error)
+  // Since phase 5 sessions are made through the API (plan limits), never straight in the database
   const insOwn = await dbA.from('sessions').insert({ slug: `isoy${run}`, name: 'y' }).select().single()
   if (insOwn.data) made.sessions.push(insOwn.data.id)
-  check('a new session belongs to the login’s studio', !insOwn.error && insOwn.data?.studio_id === A, String(insOwn.error?.message ?? ''))
+  check("logins can't add sessions directly", !!insOwn.error)
   const updB = await dbA.from('sessions').update({ name: 'hacked' }).eq('id', sB).select()
   const nameB = (await one(sb.from('sessions').select('name').eq('id', sB).single())).name
   check("A can't rename B's session", (updB.data ?? []).length === 0 && nameB === 'iso B')
   check("A can't move its session to B", !!(await dbA.from('sessions').update({ studio_id: B }).eq('id', sA)).error)
   check("A can't mark a session purged", !!(await dbA.from('sessions').update({ purged_at: new Date().toISOString() }).eq('id', sA)).error)
-  check('A can rename its own session', !(await dbA.from('sessions').update({ name: 'iso A2' }).eq('id', sA)).error)
+  const renameDirect = await dbA.from('sessions').update({ name: 'iso A2' }).eq('id', sA)
+  check("logins can't rename sessions directly", !!renameDirect.error && (await one(sb.from('sessions').select('name').eq('id', sA).single())).name === 'iso A')
+  check("logins can't extend sessions directly", !!(await dbA.from('sessions').update({ expires_at: '2099-01-01' }).eq('id', sA)).error)
+  for (const tbl of ['subscriptions', 'payments', 'subscription_events']) {
+    const r = await dbA.from(tbl).select('*')
+    check(`A can't read ${tbl}`, !!r.error || (r.data ?? []).length === 0)
+  }
+  const selfUpgrade = await dbA.from('subscriptions').update({ plan: 'pro' }).eq('studio_id', A).select()
+  check("A can't change its own plan", !!selfUpgrade.error || (selfUpgrade.data ?? []).length === 0)
   await dbA.from('sessions').delete().eq('id', sA)
   await dbA.from('sessions').delete().eq('id', sB)
   const stillThere = await one(sb.from('sessions').select('id').in('id', [sA, sB]))
@@ -213,6 +225,8 @@ try {
     ['DELETE', `/api/admin/takes/${takeB}`, undefined],
     ['DELETE', `/api/admin/sessions/${sB}`, undefined],
     ['DELETE', `/api/admin/templates/${tplB.data.id}`, undefined],
+    ['PATCH', `/api/admin/sessions/${sB}`, { name: 'hacked' }],
+    ['PATCH', `/api/admin/sessions/${sB}`, { extend: true }],
   ]
   for (const [method, path, body] of attempts) {
     const r = await api(method, path, a.token, body)
@@ -278,10 +292,218 @@ try {
     !!galA.data?.studio?.logo && galB.data?.studio?.name === `ISO B ${run}` && galB.data?.studio?.logo === null)
   const noLogo = await api('DELETE', '/api/admin/studio/logo', a.token)
   check('removing the logo deletes its file', noLogo.status === 200 && noLogo.data?.logo_key === null && (await store.list(`studios/${A}/`)).length === 0)
+
+  // ── Logins and the platform admin (phase 4) ──
+  const meA = await api('GET', '/api/me', a.token)
+  check('/api/me: a studio login gets its studio', meA.status === 200 && meA.data?.studio_id === A && meA.data?.platform === false && meA.data?.must_change_password === false)
+  const meP = await api('GET', '/api/me', platform.token)
+  check('/api/me: the platform admin has no studio', meP.data?.platform === true && meP.data?.studio_id === null)
+  check('/api/me needs a login', (await api('GET', '/api/me')).status === 401)
+  const fakeId = crypto.randomUUID()
+  const platformCalls: [string, string, object | undefined][] = [
+    ['GET', '/api/platform/studios', undefined],
+    ['POST', '/api/platform/studios', { name: 'x', email: email('x'), password: 'abcdefgh1' }],
+    ['GET', `/api/platform/studios/${A}`, undefined],
+    ['PATCH', `/api/platform/studios/${A}`, { name: 'x' }],
+    ['POST', `/api/platform/studios/${B}/password`, { password: 'abcdefgh1' }],
+    ['PATCH', `/api/platform/studios/${A}/subscription`, { plan: 'pro' }],
+    ['POST', `/api/platform/studios/${A}/payments`, { amount_idr: 1, method: 'qris' }],
+    ['POST', `/api/platform/studios/${A}/pause`, { until: '2099-01-01' }],
+    ['POST', `/api/platform/studios/${B}/suspend`, {}],
+    ['POST', `/api/platform/studios/${B}/close`, {}],
+  ]
+  for (const [method, path, body] of platformCalls) {
+    const label = `${method} ${path.replace(/[0-9a-f-]{36}/g, ':id')}`
+    check(`studio login: ${label} → 403`, (await api(method, path, a.token, body)).status === 403)
+    check(`login without a studio: ${label} → 403`, (await api(method, path, none.token, body)).status === 403)
+    check(`no login: ${label} → 401`, (await api(method, path, undefined, body)).status === 401)
+  }
+  check("B's password wasn't reset by those calls", (await api('GET', '/api/me', b.token)).data?.must_change_password === false)
+
+  const list = await api('GET', '/api/platform/studios', platform.token)
+  const listA = (list.data ?? []).find((x: { id: string }) => x.id === A)
+  const listB = (list.data ?? []).find((x: { id: string }) => x.id === B)
+  check('platform admin lists studios with login and usage', list.status === 200 && listA?.login?.email === email('a') &&
+    listA?.usage?.sessions_total === 1 && listA?.usage?.sessions_month === 1 && listB?.usage?.own_frames === 2,
+    JSON.stringify({ a: listA?.usage, b: listB?.usage }))
+  check('unknown studio → 404', (await api('GET', `/api/platform/studios/${fakeId}`, platform.token)).status === 404)
+
+  const newEmail = email('new')
+  const temp1 = `Temp1-${run}-x`
+  const created = await api('POST', '/api/platform/studios', platform.token, { name: `ISO C ${run}`, email: newEmail, password: temp1 })
+  const C = created.data?.id as string
+  if (C) made.studios.push(C)
+  const cLogin = C ? await one(sb.from('studio_logins').select('user_id, must_change_password').eq('studio_id', C)) : []
+  if (cLogin[0]) made.users.push(cLogin[0].user_id)
+  check('platform admin creates a studio with its login', created.status === 201 && created.data?.login?.email === newEmail &&
+    cLogin[0]?.must_change_password === true, String(created.status))
+  check('the same email twice → 409', (await api('POST', '/api/platform/studios', platform.token, { name: `ISO D ${run}`, email: newEmail, password: temp1 })).status === 409)
+  check('a failed create leaves no studio behind', (await one(sb.from('studios').select('id').eq('name', `ISO D ${run}`))).length === 0)
+  check('invalid email → 400', (await api('POST', '/api/platform/studios', platform.token, { name: 'x', email: 'nope', password: temp1 })).status === 400)
+  check('short temporary password → 400', (await api('POST', '/api/platform/studios', platform.token, { name: 'x', email: email('y'), password: 'short' })).status === 400)
+
+  let cToken = await signIn(newEmail, temp1)
+  check('a temporary password only opens the password step', (await api('PATCH', '/api/admin/studio', cToken, { name: 'x' })).status === 403)
+  check('/api/me says to choose a password', (await api('GET', '/api/me', cToken)).data?.must_change_password === true)
+  check('too short own password → 400', (await api('POST', '/api/me/password', cToken, { password: 'short' })).status === 400)
+  const own = `Own-${run}-password`
+  const changed = await api('POST', '/api/me/password', cToken, { password: own })
+  const flag = C ? (await one(sb.from('studio_logins').select('must_change_password').eq('studio_id', C)))[0]?.must_change_password : null
+  check('the studio chooses its own password', changed.status === 200 && flag === false, String(changed.status))
+  check('changing the password signs the old token out', (await api('GET', '/api/me', cToken)).status === 401)
+  cToken = await signIn(newEmail, own)
+  const renamedOwn = await api('PATCH', '/api/admin/studio', cToken, { name: `ISO C2 ${run}` })
+  check('with its own password the studio routes open (own studio only)', renamedOwn.status === 200 && renamedOwn.data?.id === C)
+
+  const temp2 = `Temp2-${run}-x`
+  const reset = await api('POST', `/api/platform/studios/${C}/password`, platform.token, { password: temp2 })
+  check('a reset sets a temporary password again', reset.status === 200 && reset.data?.login?.must_change_password === true)
+  check('a reset signs the studio out', (await api('GET', '/api/me', cToken)).status === 401)
+  check("the old password doesn't work after a reset", await signIn(newEmail, own).then(() => false, () => true))
+  check('after a reset only the password step is open', (await api('PATCH', '/api/admin/studio', await signIn(newEmail, temp2), { name: 'x' })).status === 403)
+  const renamed = await api('PATCH', `/api/platform/studios/${C}`, platform.token, { name: `ISO C3 ${run}` })
+  check('platform admin renames a studio', renamed.status === 200 && renamed.data?.name === `ISO C3 ${run}`)
+  check('renaming an unknown studio → 404', (await api('PATCH', `/api/platform/studios/${fakeId}`, platform.token, { name: 'x' })).status === 404)
+  check('resetting a studio without a login → 404', (await api('POST', `/api/platform/studios/${fakeId}/password`, platform.token, { password: temp2 })).status === 404)
+
+  // ── Plans and account status (phase 5) ──
+  const DAY = 86_400_000
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const setSub = (patch: Record<string, unknown>) => one(sb.from('subscriptions').update(patch).eq('studio_id', A).select('studio_id'))
+  const fresh = { plan: 'studio', cycle: 'month', price_idr: 299000, trial_ends_at: null, paid_until: iso(Date.now() + 20 * DAY),
+    paused_at: null, pause_until: null, suspended_at: null, cancelled_at: null, overrides: {} }
+  const subC = await one(sb.from('subscriptions').select('plan, trial_ends_at').eq('studio_id', C))
+  check('a new studio starts a 14-day Studio trial', subC[0]?.plan === 'studio' && Date.parse(subC[0]?.trial_ends_at) > Date.now() + 13 * DAY)
+  const planA = await api('GET', '/api/admin/plan', a.token)
+  check('studio sees its plan summary (trial, Studio limits)', planA.status === 200 && planA.data?.status === 'trial' && planA.data?.limits?.flipbook === true && !('price_idr' in (planA.data ?? {})))
+
+  const madeA = await api('POST', '/api/admin/sessions', a.token, { name: 'iso API' })
+  if (madeA.data?.id) made.sessions.push(madeA.data.id)
+  const daysA = (Date.parse(madeA.data?.expires_at) - Date.now()) / DAY
+  check('A creates a session through the API; it belongs to A', madeA.status === 201 && madeA.data?.studio_id === A && /^[A-Za-z0-9]{10}$/.test(madeA.data?.slug))
+  check('its link follows the studio setting (14 days)', daysA > 13.9 && daysA < 14.1, daysA.toFixed(2))
+  check('A renames its session through the API', (await api('PATCH', `/api/admin/sessions/${sA}`, a.token, { name: 'iso A3' })).data?.name === 'iso A3')
+  const beforeExt = (await one(sb.from('sessions').select('expires_at').eq('id', sA).single())).expires_at
+  const ext = await api('PATCH', `/api/admin/sessions/${sA}`, a.token, { extend: true })
+  check('+30 days through the API', ext.status === 200 && Math.round((Date.parse(ext.data?.expires_at) - Math.max(Date.now(), Date.parse(beforeExt))) / DAY) === 30)
+
+  // View only: look, download, extend and delete; nothing new
+  await setSub({ ...fresh, paid_until: null, trial_ends_at: iso(Date.now() - DAY) })
+  const vo = (r: { status: number; data: { code?: string } | null }) => r.status === 403 && r.data?.code === 'view_only'
+  check('view only: no new session', vo(await api('POST', '/api/admin/sessions', a.token, { name: 'x' })))
+  check('view only: no upload', vo(await api('POST', `/api/admin/sessions/${sA}/photos`, a.token, photoForm('raw'))))
+  check('view only: no flipbook', vo(await api('POST', `/api/admin/sessions/${sA}/takes`, a.token, { fps: 12 })))
+  check('view only: no new frame', vo(await api('POST', '/api/admin/templates', a.token, templateForm('photo'))))
+  check('view only: can still extend', (await api('PATCH', `/api/admin/sessions/${sA}`, a.token, { extend: true })).status === 200)
+  check('view only: can still download', (await api('GET', `/api/admin/photos/${pA.data.id}/full`, a.token)).status === 200)
+  check('view only: can still delete', (await api('DELETE', `/api/admin/photos/${withPotreka.data.id}`, a.token)).status === 200)
+  check("view only: customers' gallery still works", (await api('GET', `/api/public/sessions/isoa${run}`)).data?.status === 'ok')
+  // Paused: same as view only
+  await setSub({ ...fresh, paused_at: iso(Date.now() - DAY), pause_until: iso(Date.now() + 20 * DAY) })
+  const pz = await api('POST', `/api/admin/sessions/${sA}/photos`, a.token, photoForm('raw'))
+  check('paused: no upload (code paused)', pz.status === 403 && pz.data?.code === 'paused')
+  // Due: still works
+  await setSub({ ...fresh, paid_until: iso(Date.now() - 2 * DAY) })
+  const dueUp = await api('POST', `/api/admin/sessions/${sA}/photos`, a.token, photoForm('raw'))
+  check('payment due: everything still works', dueUp.status === 201, String(dueUp.status))
+
+  // Starter: plan limits
+  await setSub({ ...fresh, plan: 'starter', price_idr: 149000 })
+  const nf = await api('POST', `/api/admin/sessions/${sA}/takes`, a.token, { fps: 12 })
+  check('Starter: no flipbook', nf.status === 403 && nf.data?.code === 'no_flipbook')
+  const nfr = await api('POST', `/api/admin/sessions/${sA}/photos`, a.token, photoForm('frame', { take_id: tA.data.id, frame_index: '1' }))
+  check('Starter: no flipbook pages either', nfr.status === 403 && nfr.data?.code === 'no_flipbook')
+  check('Starter: no flipbook design', (await api('POST', '/api/admin/templates', a.token, templateForm('flipbook'))).data?.code === 'no_flipbook')
+  check('Starter: own colour refused', (await api('PATCH', '/api/admin/studio', a.token, { accent: '#112233' })).data?.code === 'no_accent')
+  check('Starter: removing the colour is fine', (await api('PATCH', '/api/admin/studio', a.token, { accent: null })).status === 200)
+  check('Starter: links up to 10 days', (await api('PATCH', '/api/admin/studio', a.token, { session_days: 20 })).data?.code === 'link_days')
+  const shortLink = await api('POST', '/api/admin/sessions', a.token, { name: 'iso starter' })
+  if (shortLink.data?.id) made.sessions.push(shortLink.data.id)
+  const shortDays = (Date.parse(shortLink.data?.expires_at) - Date.now()) / DAY
+  check('Starter: a new link is capped at 10 days (setting says 14)', shortLink.status === 201 && shortDays > 9.9 && shortDays < 10.1, shortDays.toFixed(2))
+  for (let i = 0; i < 3; i++) {
+    const r = await api('POST', '/api/admin/templates', a.token, templateForm('photo'))
+    if (r.data?.id) made.templates.push(r.data.id)
+  }
+  const fourth = await api('POST', '/api/admin/templates', a.token, templateForm('photo'))
+  if (fourth.data?.id) made.templates.push(fourth.data.id)
+  check('Starter: 3 own frames, the 4th is refused', fourth.status === 403 && fourth.data?.code === 'frame_limit', String(fourth.status))
+  await sb.from('studios').update({ accent: '#7a4b2a' }).eq('id', A)
+  check("Starter: the gallery doesn't use a saved colour", (await api('GET', `/api/public/sessions/isoa${run}`)).data?.studio?.accent === null)
+  // A deal switches single things on
+  await setSub({ ...fresh, plan: 'starter', overrides: { flipbook: true } })
+  const dealTake = await api('POST', `/api/admin/sessions/${sA}/takes`, a.token, { fps: 12 })
+  check('a deal can switch flipbook on for Starter', dealTake.status === 201, String(dealTake.status))
+  // Session limit: only double the limit blocks
+  const monthCount = (await one(sb.from('sessions').select('id').eq('studio_id', A))).length
+  await setSub({ ...fresh, overrides: { sessions: monthCount } })
+  const over = await api('POST', '/api/admin/sessions', a.token, { name: 'iso over' })
+  if (over.data?.id) made.sessions.push(over.data.id)
+  check('over the session limit: still works', over.status === 201, String(over.status))
+  await setSub({ ...fresh, overrides: { sessions: Math.floor((monthCount + 1) / 2) } })
+  const blocked = await api('POST', '/api/admin/sessions', a.token, { name: 'iso blocked' })
+  if (blocked.data?.id) made.sessions.push(blocked.data.id)
+  check('at double the limit: new sessions stop', blocked.status === 403 && blocked.data?.code === 'session_limit', String(blocked.status))
+  // Pro: colour back, Potreka footer off
+  await setSub({ ...fresh, plan: 'pro' })
+  const proGallery = (await api('GET', `/api/public/sessions/isoa${run}`)).data
+  check('Pro: gallery uses the colour and hides "Dibuat dengan Potreka"', proGallery?.studio?.accent === '#7a4b2a' && proGallery?.studio?.brand === false)
+  check('Studio plan shows "Dibuat dengan Potreka"', (await api('GET', `/api/public/sessions/isob${run}`)).data?.studio?.brand === true)
+  // Suspended: no login, galleries closed
+  await setSub({ ...fresh, suspended_at: iso(Date.now()) })
+  const susp = await api('GET', '/api/admin/plan', a.token)
+  check('suspended: studio routes refused', susp.status === 403 && susp.data?.code === 'suspended')
+  check('suspended: /api/me says blocked', (await api('GET', '/api/me', a.token)).data?.blocked === 'suspended')
+  check('suspended: gallery closed', (await api('GET', `/api/public/sessions/isoa${run}`)).data?.status === 'expired')
+  check('suspended: photos closed', (await api('GET', `/api/public/photos/${pA.data.id}/thumb`)).status === 410)
+  // Closed: no login, galleries stay until their own date
+  await setSub({ ...fresh, cancelled_at: iso(Date.now() - 1000) })
+  check('closed: studio routes refused', (await api('POST', '/api/admin/sessions', a.token, { name: 'x' })).data?.code === 'closed')
+  check('closed: gallery still open until its date', (await api('GET', `/api/public/sessions/isoa${run}`)).data?.status === 'ok')
+  check('closed: photos still served', (await api('GET', `/api/public/photos/${pA.data.id}/thumb`)).status === 200)
+
+  // ── Platform: payments, plan, deal, pause ──
+  const P = (path: string, body: object = {}) => api('POST', `/api/platform/studios/${A}/${path}`, platform.token, body)
+  await setSub({ ...fresh, paid_until: null, trial_ends_at: iso(Date.now() + 5 * DAY) })
+  check('pause refused during a trial', (await P('pause', { until: '2099-01-01' })).status === 409)
+  const pay = await P('payments', { amount_idr: 299000, method: 'qris', reference: 'iso' })
+  const paidTo = Date.parse(pay.data?.subscription?.paid_until)
+  check('recording a payment moves the paid date (after the trial, one month)', pay.status === 200 && paidTo > Date.now() + 33 * DAY && paidTo < Date.now() + 37 * DAY && pay.data?.status === 'active')
+  check('the payment and history are listed', pay.data?.payments?.length === 1 && pay.data?.events?.[0]?.action === 'payment')
+  check('a wrong payment method → 400', (await P('payments', { amount_idr: 1, method: 'gold' })).status === 400)
+  const day = (ms: number) => new Date(ms + 7 * 3_600_000).toISOString().slice(0, 10)
+  check('a 10-day pause → 400', (await P('pause', { until: day(Date.now() + 10 * DAY) })).status === 400)
+  check('a 95-day pause → 400', (await P('pause', { until: day(Date.now() + 95 * DAY) })).status === 400)
+  const paused = await P('pause', { until: day(Date.now() + 30 * DAY) })
+  const shifted = Date.parse(paused.data?.subscription?.paid_until) - paidTo
+  check('a 30-day pause keeps the paid days (paid date +~30 days)', paused.data?.status === 'paused' && shifted > 29 * DAY && shifted < 31.5 * DAY, String(paused.status))
+  const resumed = await P('resume')
+  const back = Math.abs(Date.parse(resumed.data?.subscription?.paid_until) - paidTo)
+  check('resuming early gives the unused days back', resumed.data?.status === 'active' && back < 1.1 * DAY, String(back / DAY))
+  await sb.from('subscription_events').insert({ studio_id: A, action: 'pause', details: { days: 80 }, actor: 'iso' })
+  check('at most 90 pause days in 12 months', (await P('pause', { until: day(Date.now() + 20 * DAY) })).status === 400)
+  const toPro = await api('PATCH', `/api/platform/studios/${A}/subscription`, platform.token, { plan: 'pro', cycle: 'year' })
+  check('changing plan takes that plan’s price', toPro.data?.subscription?.price_idr === 4990000 && toPro.data?.limits?.linkDays === 90)
+  const founderDeal = await api('PATCH', `/api/platform/studios/${A}/subscription`, platform.token, {
+    plan: 'studio', cycle: 'month', overrides: { price_idr: 200000, label: 'harga founder', until: '2099-12-31' },
+  })
+  check('a founder deal sets the price now', founderDeal.data?.price_now === 200000 && founderDeal.data?.subscription?.price_idr === 299000)
+  check('an unknown deal field → 400', (await api('PATCH', `/api/platform/studios/${A}/subscription`, platform.token, { overrides: { free: true } })).status === 400)
+  check('the studio sees the deal label, no price', (await api('GET', '/api/admin/plan', a.token)).data?.deal?.label === 'harga founder')
+  const closedA = await P('close')
+  check('platform closes and reopens a studio', closedA.data?.status === 'closed' && (await P('reopen')).data?.status === 'active')
+  const suspB = await api('POST', `/api/platform/studios/${B}/suspend`, platform.token)
+  check('platform suspends and lifts it', suspB.data?.status === 'suspended' && (await api('POST', `/api/platform/studios/${B}/unsuspend`, platform.token)).data?.status !== 'suspended')
 } catch (e) {
   failures.push(`crashed: ${e instanceof Error ? e.message : JSON.stringify(e)}`)
 } finally {
   // ── Clean up everything this run made ──
+  // Every session of the test studios, also ones a broken API made without the test noticing
+  if (made.studios.length) {
+    for (const row of await one(sb.from('sessions').select('id').in('studio_id', made.studios))) {
+      if (!made.sessions.includes(row.id)) made.sessions.push(row.id)
+    }
+  }
   const keys: string[] = []
   for (const id of made.sessions) keys.push(...(await store.list(`sessions/${id}/`)))
   for (const id of made.studios) keys.push(...(await store.list(`studios/${id}/`)))
