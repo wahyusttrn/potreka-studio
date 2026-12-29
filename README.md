@@ -66,13 +66,12 @@ Vite + React (admin + public gallery)  ──►  /api/*  (Vercel Function → s
 4. `pnpm dev` → open the printed URL + `/admin`. `/api/*` runs inside the Vite dev server.
    `GET /api/health` reports whether the API's env is complete and which storage it uses (`"storage": "r2"`).
 
-**While Potreka v1.1 is being built** (since 2026-12-28, plan in `docs/potreka-v1.1-plan.md`): on the maintainer's Mac, `.env`
-points at the new Supabase project `potreka` and R2 bucket `potreka`, filled with made-up data only. The live keys (current
-project, `flipbook-photos`) are kept in `.env.live.local`. Anything run with `.env` (`pnpm dev`, `pnpm migrate:r2`) therefore
-works on the new project, not on the live site.
-Two extra keys exist only in that local `.env`, never on Vercel: `ISOLATION_TEST_PROJECT` (marks the project as a test
-project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.sql` from the Mac). Demo logins:
-`.demo-logins.local`.
+**Production** is `https://studio.potreka.com`: Supabase project `potreka` (Singapore, next to the Vercel function region
+`sin1`) and the R2 bucket `potreka` (since 2026-12-30; launch day ran on a Tokyo project). Vercel Production and Preview and the
+maintainer's local `.env` point at them, so `pnpm dev` works on real studio data. That `.env` has no test marker
+(`ISOLATION_TEST_PROJECT`) and no active `DATABASE_URL`, so `pnpm test:isolation` and the schema runner refuse. The Tokyo
+project is deleted: never roll Vercel back to a deploy from before 2026-12-30. The old v1.0 project is deleted as well. Production logins: `.potreka-logins.local`
+(git-ignored).
 
 ## Scripts
 
@@ -84,7 +83,6 @@ project) and `DATABASE_URL` (its Postgres session-pooler string, to run `schema.
 | `pnpm test:plans` | The plan rules (account status from dates, limits, deals, prices, payment periods; 34 checks, no network) |
 | `pnpm test:isolation` | Prove studios can't see each other's data and the plans are enforced (database, every admin route, studio settings, platform admin, passwords, plan statuses and limits; 194 checks). Test projects only: needs `ISOLATION_TEST_PROJECT` in `.env`; makes and deletes its own studios and logins |
 | `pnpm copy:potreka` | Move one studio's data between the v1.0 and v1.1 projects and buckets, keeping ids and file names (`--from <env file> --to <env file> --studio <id>`; `--check` = report only; never deletes) |
-| `pnpm migrate:r2` | Copy all files in use from Supabase Storage to R2 (skips what's already there; `--check` = report only) |
 | `pnpm lint` | oxlint |
 | `pnpm preview` | Serve the production build locally (static only, no `/api`) |
 
@@ -161,19 +159,6 @@ anytime within that hour.
   this only happens with unusual files.
 - **Vercel shows NOT_FOUND on every page**: the deployment isn't using `vercel.json` (check it's committed), or
   the Output Directory was overridden to something other than `dist`.
-
-## Moving files from Supabase Storage to R2
-
-1. Cloudflare → **R2** → create a bucket (e.g. `flipbook-photos`, public access off), then **Manage API tokens** →
-   create one with *Object Read & Write* on that bucket. Put the four `R2_*` values in `.env` (keep `STORAGE_PROVIDER=supabase`).
-2. `pnpm migrate:r2`: copies every file the database points at (old leftovers are skipped). Nothing is deleted.
-3. Set `STORAGE_PROVIDER=r2` in `.env`, run `pnpm dev`, open a session and the gallery: photos should load.
-4. Vercel → Settings → Environment Variables: add `STORAGE_PROVIDER=r2` and the four `R2_*` keys → **Redeploy**.
-   Check `https://<your-site>/api/health` says `"storage":"r2"`.
-5. Run `pnpm migrate:r2` once more: it copies anything uploaded between step 2 and the redeploy.
-6. After a few days of everything working, empty the Supabase `photos` bucket (Storage → photos) to free that space.
-
-The live project finished this on 2026-12-11: R2 holds the only copy of the files now.
 
 ## Free-tier limits to keep in mind
 

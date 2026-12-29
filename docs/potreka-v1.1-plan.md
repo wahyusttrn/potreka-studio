@@ -97,7 +97,7 @@ searching through every screen. The sketches below show the Indonesian wording.
 FigCraft; the file lives outside the repo in `ArtCraft/Agents/FigCraft/Potreka/Potreka-Brand.figcraft`). Logo: three fanned
 pages (ink, cobalt, tomato) + the lowercase wordmark "potreka". Colours: cobalt `#2140B8` for actions, tomato `#E4472B` for
 shapes only, ink `#151515`, paper `#F6F6F3`. Fonts: Bricolage Grotesque (headings) + Figtree (text). One tilted page behind
-the main card of a screen. Tagline: "Balik halamannya, gambarnya bergerak." Domain: **potreka.id** (approved, being bought).
+the main card of a screen. Tagline: "Balik halamannya, gambarnya bergerak." Domain: **potreka.com** (Wahyu is buying it; corrected from potreka.id on 2026-12-29).
 The same brand guide covers the public site and social posts (also in the FigCraft file).
 
 ### Screen map
@@ -454,7 +454,7 @@ Each phase ends with something to look at and approve. Sizes are relative.
   (platform admin `platform@example.com` added 2026-12-29; logins in `.demo-logins.local`)
 - [x] Tag today's live version `v1.0.0` (commit `e0131ec`).
 - [ ] **Wahyu, before "Potreka" appears in any post:** check PDKI (classes 9, 41, 42), then take `@potreka` on Instagram and TikTok
-      and register `potreka.id` and `potreka.com`.
+      and register `potreka.com`.
 - [x] Rename the GitHub repo to `potreka-studio` (done 2026-12-28, github.com/wahyusttrn/potreka-studio) and `package.json` to
       `potreka-studio`, version `1.1.0`. The Vercel project keeps its name, so the live address doesn't change.
 
@@ -509,7 +509,7 @@ Done 2026-12-28: 14/14 browser checks at 390 px.
       project into the new one, **keeping every ID**, and every file from the current bucket into the new one **under the same
       name**, so QR links and stored file names keep working. Safe to run twice (skips what's already there); never deletes.
 - [x] Rehearse the move twice (2026-12-29: both clean; real data wiped again after).
-- [ ] Launch.
+- [x] Launch (2026-12-29: Dilangit Studio on the new project and bucket, v1.1.0 on `main`).
 
 ### Before the first paying studio (not before launch)
 - [ ] Move hosting to a plan that allows commercial use.
@@ -552,6 +552,11 @@ going back only means pointing the app at the current project again.
   files in the old bucket, but only after one more `--check` shows the new bucket has them all. The old project and the old bucket
   become the test pair: Preview on Vercel and local `.env` point at them.
 - **Only then add studio #2.**
+- **Done 2026-12-30: moved to Singapore.** The launch project `potreka` was in Tokyo, while the Vercel function runs in Singapore
+  (`sin1`), so every request paid several Singapore↔Tokyo round trips. The database was copied whole (logins, all tables, same
+  ids) to a new project in Singapore, also named `potreka`, and checked table by table; Production and Preview on Vercel were switched,
+  together with `VITE_PUBLIC_URL=https://studio.potreka.com`. Files stayed in the `potreka` bucket. The Tokyo project was deleted
+  the same day (so no Vercel rollback to deploys from before the switch). A test project still has to be set up.
 
 ### Going back
 | When | Going back to v1.0.0 |

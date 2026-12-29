@@ -94,8 +94,6 @@ scripts/copy-to-potreka.ts `pnpm copy:potreka --from <env> --to <env> --studio <
                            Only columns both sides have (read from each project's REST schema); `--studio` = the target studio
                            (v1.0 → v1.1) or the source studio (the way back). Upserts by id, skips files already there, never
                            deletes; ends by comparing every row and every file size (exit 1 on any difference)
-scripts/migrate-to-r2.ts   `pnpm migrate:r2 [--check]`: copy every file the DB points at from Supabase to R2, skipping
-                           what R2 already has (re-runnable); never deletes
 server/devApi.ts (Vite middleware) → ssrLoadModule('/server/app.ts') → handleApi, env from .env
  ├─ Supabase service-role client (bypasses RLS)
  └─ File storage (server/storage.ts): Cloudflare R2 over the S3 API (aws4fetch), or Supabase Storage bucket "photos"
@@ -621,12 +619,29 @@ confirms), an internal note, payments and history.
 
 ## 9. Env & config
 
-**During the v1.1 build (since 2026-12-28, see `docs/potreka-v1.1-plan.md`)** the local `.env` points at the new Supabase
-project `potreka` (org Crelog Studios) and the R2 bucket `potreka`, which hold made-up data only (8 built-in frames copied from
-live with the same IDs, 3 demo sessions). The live keys are in `.env.live.local` (ignored by git via `*.local`; Vite only loads it
-with `--mode live`, so it's never picked up by accident). Never point `.env` at live while building, and never run test
-scripts against `.env.live.local`. From launch day the new project and bucket are production and the old pair becomes the test
-pair (plan §8).
+**Production (since 2026-12-30): Supabase project `potreka` (org Crelog Studios, Singapore `ap-southeast-1`) + R2 bucket
+`potreka`, at `https://studio.potreka.com`** (Vercel project `potreka-studio`, function region `sin1`, so the server and the
+database sit together; `VITE_PUBLIC_URL=https://studio.potreka.com` on Production). `flipbook-prototype-pearl.vercel.app` stays
+attached so old QR codes keep working. The launch first used a project `potreka` in **Tokyo**; one request makes several
+database round trips (~70 ms each Singapore↔Tokyo), so on 2026-12-30 the whole database (logins with their password hashes,
+every table, same ids) was copied to a new Singapore project, also named `potreka`, with a one-off Postgres-to-Postgres script and compared table by table, then
+Production **and Preview** were switched and redeployed (files didn't move: same bucket). Supabase can't change a project's
+region. The Tokyo project was **deleted** the same day, so **never roll Vercel back to a deploy from before 2026-12-30 01:30**
+(it would point at a database that no longer exists). The old v1.0 project was deleted too (its files are still in the
+R2 bucket `flipbook-photos`). There is no test project now: set one up before running test scripts.
+**Launched 2026-12-29 (v1.1.0, tag `v1.1.0`, merged to `main`).** The new project and the R2 bucket `potreka` became
+**production**: Vercel Production was switched with `vercel env update` (values replaced in
+place, secrets kept as secrets) and `PLATFORM_ADMIN_EMAILS` added. The live studio is **Dilangit Studio** (Pro with every
+feature, `paid_until` 2099-12-31 = no end date, managed by hand; deal label "harga founder", price saved Rp200.000; the Potreka
+line kept with `removeBrand: false`). Its 18 sessions / 299 photos / 598 files were copied with `pnpm copy:potreka` and checked
+against the old database and bucket on the live site (18/18 galleries, 246/246 files byte-identical). Before the copy, a JSON
+backup of the old project went to `~/Documents/Devs/potreka-backups/` (outside the repo).
+The local `.env` points at **production** (Singapore `potreka`): it has no `ISOLATION_TEST_PROJECT` and its `DATABASE_URL` is commented
+out, so the isolation test and the schema runner refuse. Never run test scripts until a test pair is set up (plan §8). **Vercel
+Preview points at production too** (it must never pair another database with the `potreka` bucket: deleting a session there would
+delete real files), so don't push experiments to other branches. A Vercel rollback to the previous production
+deploy goes back to v1.0.0 on the old pair (deploys keep the env they were built with); data made in v1.1 after launch would
+then need copying back.
 
 `.env` (gitignored) holds everything. Vite exposes only `VITE_*` to the browser bundle; the dev middleware reads **all** keys
 with `loadEnv(mode, root, '')` on every request. On Vercel, the same keys are set in Project → Settings → Environment
@@ -635,15 +650,15 @@ Variables (`VITE_*` are read at **build** time, so changing them needs a redeplo
 | Key | Side | Notes |
 | --- | --- | --- |
 | `VITE_PUBLIC_URL` | browser | Optional. Address in gallery links and QR codes (e.g. the live domain), so links made on a preview or old address still point at the live site. Unset = the address the admin is open on. Set it on **Production only** (build time) |
-| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | browser | URL `https://ggdwsnufmpcrcmdcpegz.supabase.co`. Key = **publishable** key `sb_publishable_…` (Settings → API Keys). Placeholders (`YOUR-PROJECT`, `your-…`) are treated as "not configured" → `SetupNotice` |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | browser | URL `https://<project-ref>.supabase.co`. Key = **publishable** key `sb_publishable_…` (Settings → API Keys). Placeholders (`YOUR-PROJECT`, `your-…`) are treated as "not configured" → `SetupNotice` |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | API | Key = **secret** key `sb_secret_…` (Settings → API Keys). **Never** prefix with `VITE_` |
 | `PLATFORM_ADMIN_EMAILS` | API | Comma-separated platform admin logins (Potreka staff, no studio). Replaces v1.0's `ADMIN_EMAILS` |
 | `VITE_SUPABASE_ANON_KEY` | API too | The API also uses the publishable key, with a login's token, so RLS applies to its ownership checks (503 if missing) |
-| `DATABASE_URL` | scripts only | Postgres **session pooler** string of the *test-marked* project (`aws-1-ap-northeast-1.pooler.supabase.com`, user `postgres.<ref>`; the direct `db.<ref>` host is IPv6-only and doesn't resolve here). Runs `schema.sql` from the Mac. **Never on Vercel, never `VITE_`** |
+| `DATABASE_URL` | scripts only | Postgres **session pooler** string of the *test-marked* project (e.g. `aws-1-ap-southeast-1.pooler.supabase.com`, user `postgres.<ref>`; the direct `db.<ref>` host is IPv6-only and doesn't resolve here). Runs `schema.sql` from the Mac. **Never on Vercel, never `VITE_`** |
 | `ISOLATION_TEST_PROJECT` | scripts only | Project ref of a test project; `pnpm test:isolation` refuses unless it matches `SUPABASE_URL`. Never on Vercel |
 | `CRON_SECRET` | API | Random 16+ letters/digits. Vercel Cron sends `Authorization: Bearer <it>`; without it `/api/cron/purge` always returns 401 |
 | `PURGE_GRACE_DAYS` | API | Optional, default 3 |
-| `STORAGE_PROVIDER` | API | `r2` or `supabase` (default). Switch to `r2` only after `pnpm migrate:r2` |
+| `STORAGE_PROVIDER` | API | `r2` or `supabase` (default). Production uses `r2` (files moved from Supabase on 2026-12-09/11; the one-off `migrate-to-r2` script was removed on 2026-12-30) |
 | `R2_ACCOUNT_ID` | API | Cloudflare → R2 → Overview |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | API | R2 API token, *Object Read & Write* on the bucket only. **Never** prefix with `VITE_` |
 | `R2_BUCKET` | API | Bucket name (public access off); `.env` has `flipbook-photos` |
