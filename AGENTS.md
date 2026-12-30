@@ -233,6 +233,7 @@ src/lib/flipbookPdf.ts     makeFlipbookPdf → PDF Blob. Sheet layouts in PAPER:
                            to edge, no margins/marks/text (borderless photo print). All: grey cut lines, vertical page
                            numbers in the binding margin, Latin-1 text only
 src/lib/download.ts        downloadBlob(blob, filename)
+src/lib/share.ts           canShareFiles, shareSingles (touch device that can share files): gallery AND session page saves
 src/lib/format.ts          formatRupiah ("Rp200.000"), DAY_MS, formatDate, formatDayMonth, formatDayShort ("25 Des"), formatDateTime (all id-ID), daysLeft, publicLink,
                            appLink(path) (same base as gallery links: the login address in the WhatsApp message)
                            (VITE_PUBLIC_URL, else the open address)
@@ -499,6 +500,11 @@ the preview. A newly placed photo starts centred. The preview is a `<canvas>` re
 every change (cheap at 560 px), so dragging is live. Crops are not stored: only the rendered framed JPEG is.
 The preview is sized by **width** (`min(560 px tall equivalent, 100%)`) and the grid is `grid-cols-1` on phones, so a
 1200×1800 frame no longer sticks out at 390 px.
+The photo picker's **scroll box wraps the grid** (`max-h` on an outer div, the grid inside has no height limit): with
+`max-h` + `overflow` on the grid itself, iPhone Safari (WebKit, so Chrome on iPhone too) squeezed the `aspect-square` rows to
+fit and the photos piled on top of each other (reported by the studio 2026-12-30, reproduced in desktop Safari). After a save
+the frame is emptied for the next one, so the composer says where the photo went (`t.composer.saved`) and the button no
+longer reads "(4 kosong)".
 
 ### Admin images
 `<img>` can't send auth headers, so admin photos are fetched via `adminApi.photoBlob()` (promise cache) and shown as
@@ -506,6 +512,10 @@ object URLs (`adminApi.photoUrl`, `AdminImage`). Both caches are emptied (URLs r
 changes (`onAuthStateChange`), so a logout or another login on a shared studio PC can't show the previous studio's photos
 (verified: an old blob URL no longer loads after logout). Full-size blobs are only fetched when needed (compose / Save button).
 Never pre-load full images for grids.
+A photo's **Simpan** on the session page uses the share sheet on phones (`shareSingles`), so "Save Image" puts it in Photos
+(the studio's complaint 2026-12-30: a download lands in Files on iPhone). It fetches the full photo on the tap and calls
+`navigator.share` straight away; if fetching took too long and the tap expired (`NotAllowedError`), the button turns into
+**Ketuk untuk simpan** and the next tap shares. Computers keep **Unduh** (a download).
 
 ### Public gallery (`Gallery.tsx`)
 **The studio's brand, not Potreka's** (v1.1 phase 3): the studio logo (or its name in its colour), its accent on the main

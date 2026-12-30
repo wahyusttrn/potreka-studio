@@ -53,6 +53,8 @@ export function Composer({
   // Decoded thumbnails for the live preview, kept so dragging can redraw on every move
   const [thumbs, setThumbs] = useState<ReadonlyMap<string, ImageBitmap>>(new Map())
   const [saving, setSaving] = useState(false)
+  // After a save the frame is emptied for the next one; say where the saved photo went
+  const [savedNote, setSavedNote] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
@@ -197,6 +199,7 @@ export function Composer({
       })
       onSaved(photo)
       clear()
+      setSavedNote(true)
       setActive(0)
     } catch (e) {
       setError(e)
@@ -324,31 +327,40 @@ export function Composer({
                 {t.composer.clear}
               </Button>
             </div>
-            <div className="grid max-h-[480px] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4 xl:grid-cols-5">
-              {rawPhotos.map((p) => {
-                const at = slots.indexOf(p.id)
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => assign(p.id)}
-                    className={`relative aspect-square overflow-hidden rounded-lg ring-2 ${
-                      at >= 0 ? 'ring-cobalt' : 'ring-transparent hover:ring-field'
-                    }`}
-                  >
-                    <AdminImage id={p.id} className="size-full object-cover" />
-                    {at >= 0 && (
-                      <span className="absolute top-1 left-1 rounded-full bg-cobalt px-2 text-xs font-bold text-white">
-                        {at + 1}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
+            {/* The scroll box wraps the grid: a grid with its own max-height lets iPhone Safari squeeze the
+                square rows to fit, so the photos piled on top of each other */}
+            <div className="max-h-[480px] overflow-y-auto pr-1">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-5">
+                {rawPhotos.map((p) => {
+                  const at = slots.indexOf(p.id)
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => assign(p.id)}
+                      className={`relative aspect-square overflow-hidden rounded-lg ring-2 ${
+                        at >= 0 ? 'ring-cobalt' : 'ring-transparent hover:ring-field'
+                      }`}
+                    >
+                      <AdminImage id={p.id} className="absolute inset-0 size-full object-cover" />
+                      {at >= 0 && (
+                        <span className="absolute top-1 left-1 rounded-full bg-cobalt px-2 text-xs font-bold text-white">
+                          {at + 1}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
             <ErrorText error={error} />
+            {savedNote && filled === 0 && <p className="text-[15px] text-muted">{t.composer.saved}</p>}
             <Button onClick={save} disabled={saving || filled === 0} className="w-full sm:w-auto">
-              {saving ? t.composer.rendering : filled < slotCount ? t.composer.saveEmpty(slotCount - filled) : t.composer.save}
+              {saving
+                ? t.composer.rendering
+                : filled > 0 && filled < slotCount
+                  ? t.composer.saveEmpty(slotCount - filled)
+                  : t.composer.save}
             </Button>
           </div>
         </div>

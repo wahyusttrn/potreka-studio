@@ -11,6 +11,7 @@ import { useAllowed } from '../components/useStudio'
 import { VideoImporter } from '../components/VideoImporter'
 import { adminApi } from '../lib/api'
 import { downloadBlob } from '../lib/download'
+import { shareSingles } from '../lib/share'
 import { daysLeft, formatDate, publicLink } from '../lib/format'
 import { ownFirst } from '../lib/frames'
 import { EXTEND_DAYS, type Photo, type Session, type Take, type Template } from '../lib/shared'
@@ -293,9 +294,34 @@ function PhotoGrid({ photos, onDelete, large }: { photos: Photo[]; onDelete: (p:
 }
 
 function PhotoTile({ photo, onDelete, large }: { photo: Photo; onDelete: (p: Photo) => void; large?: boolean }) {
-  async function save() {
-    downloadBlob(await adminApi.photoBlob(photo.id, 'full'), `${photo.kind}-${photo.id.slice(0, 8)}.jpg`)
+  // Phones: the share sheet's "Save Image" puts the photo in Photos (a download lands in Files on iPhone).
+  // share() needs a fresh tap, so if fetching the photo took too long, a second tap opens the sheet.
+  const [ready, setReady] = useState<File | null>(null)
+  const [busy, setBusy] = useState(false)
+  const name = `${photo.kind}-${photo.id.slice(0, 8)}.jpg`
+
+  async function share(file: File) {
+    try {
+      await navigator.share({ files: [file] })
+      setReady(null)
+    } catch (e) {
+      // NotAllowedError = the tap expired while the photo was loading: wait for a second tap
+      setReady(e instanceof DOMException && e.name === 'NotAllowedError' ? file : null)
+    }
   }
+
+  async function save() {
+    if (ready) return share(ready)
+    setBusy(true)
+    try {
+      const blob = await adminApi.photoBlob(photo.id, 'full')
+      if (shareSingles) await share(new File([blob], name, { type: 'image/jpeg' }))
+      else downloadBlob(blob, name)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const label = ready ? t.session.photoSaveTap : shareSingles ? t.session.photoSavePhone : t.session.photoSave
   return (
     <div className="group relative overflow-hidden rounded-lg bg-quiet">
       <AdminImage
@@ -303,8 +329,13 @@ function PhotoTile({ photo, onDelete, large }: { photo: Photo; onDelete: (p: Pho
         className={`w-full ${large ? 'object-contain' : 'aspect-square object-cover'}`}
       />
       <div className="absolute inset-x-1 bottom-1 flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100">
-        <button type="button" onClick={save} className="rounded-full bg-white px-3 py-1 text-xs font-bold text-ink shadow">
-          {t.session.photoSave}
+        <button
+          type="button"
+          onClick={save}
+          disabled={busy}
+          className="rounded-full bg-white px-3 py-1 text-xs font-bold text-ink shadow disabled:opacity-60"
+        >
+          {busy ? '…' : label}
         </button>
         <button
           type="button"
