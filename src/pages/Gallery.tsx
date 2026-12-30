@@ -7,26 +7,12 @@ import { ApiError, publicApi } from '../lib/publicApi'
 import { downloadBlob } from '../lib/download'
 import { accentVars } from '../lib/color'
 import { formatDayMonth } from '../lib/format'
+import { canShareFiles, shareSingles } from '../lib/share'
 import { type PublicSession, type PublicStudio, type PublicTake } from '../lib/shared'
 import { t } from '../lib/text'
 import { zipFiles } from '../lib/zip'
 
 type GalleryPhoto = Extract<PublicSession, { status: 'ok' }>['photos'][number]
-
-/** Can this device hand files to the native share sheet ("Save to Photos" on phones)? */
-const canShareFiles = (() => {
-  try {
-    return !!navigator.canShare?.({ files: [new File([''], 'x.jpg', { type: 'image/jpeg' })] })
-  } catch {
-    return false
-  }
-})()
-
-/**
- * Phones/tablets: single photos go through the share sheet too, whose "Save Image" puts them in
- * Photos (a download link lands in Files on iPhone). Computers keep a plain download.
- */
-const shareSingles = canShareFiles && matchMedia('(pointer: coarse)').matches
 
 export function Gallery() {
   const { slug } = useParams() as { slug: string }

@@ -110,7 +110,8 @@ project is deleted: never roll Vercel back to a deploy from before 2026-12-30. T
      stack with the cover on top, staple on the left (page numbers sit in the binding margin). 4R (6×4 in photo paper) is
      edge to edge with no margins, so print it **borderless** and cut through the middle both ways.
    - **Frames**: pick a frame, tap a slot, tap a photo. Tap a filled slot to **drag the photo** inside it and **Perbesar**
-     (slider, or the mouse wheel; **Atur ulang** re-centres) → **Simpan foto berbingkai**.
+     (slider, or the mouse wheel; **Atur ulang** re-centres) → **Simpan foto berbingkai**. A saved photo's **Simpan** button on a
+     phone opens the share sheet (→ Photos); computers get **Unduh** (a download).
    - Everything above also works **on a phone** (e.g. uploading a take straight from an iPhone in Safari).
 3. Show the QR ("Tampilkan QR") or copy the link. The customer sees their **flipbook video playing** with
    **Simpan video** (share sheet → Photos on phones, a download on computers) and **Simpan GIF** (built on their phone from the

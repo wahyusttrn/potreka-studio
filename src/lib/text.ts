@@ -345,6 +345,8 @@ Setelah masuk, buat kata sandi sendiri lagi.`,
     qrTitle: 'Pindai untuk ambil foto kamu',
     qrNote: (date: string) => `Bisa dibuka sampai ${date} · ketuk di mana saja untuk menutup`,
     photoSave: 'Unduh',
+    photoSavePhone: 'Simpan',
+    photoSaveTap: 'Ketuk untuk simpan',
     photoDelete: 'Hapus',
   },
 
@@ -481,6 +483,7 @@ Setelah masuk, buat kata sandi sendiri lagi.`,
     rendering: 'Menyimpan…',
     save: 'Simpan foto berbingkai',
     saveEmpty: (n: number) => `Simpan foto berbingkai (${n} kosong)`,
+    saved: 'Tersimpan. Hasilnya ada di Foto berbingkai di bawah, dan bingkainya sudah kosong lagi untuk foto berikutnya.',
   },
 
   studio: {
